@@ -28,6 +28,7 @@ LAST=$(sed -n 's/.*"lastCommit": *"\([0-9a-f]*\)".*/\1/p' "$META" | head -n 1)
 # with --force. Drop this guard once the installed gitnexus ships LadybugDB >= 0.22.
 (
   cd "$ROOT" || exit 0
+  # shellcheck disable=SC2016 # the inner script expands its own variables
   nohup sh -c '
     blank() {
       gitnexus cypher "$1" --repo "$PWD" 2>/dev/null | grep -o "| [0-9][0-9]* |" | tail -n 1 | tr -dc 0-9
