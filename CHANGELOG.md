@@ -6,6 +6,13 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.4.1
+
+- `gitnexus-no-churn`: the refresh script now checks the index after each incremental refresh and rebuilds with
+  `--force` when it finds blank File or Function rows. gitnexus 1.6.12 pins LadybugDB 0.18.3, whose incremental
+  write can blank most rows while `analyze` exits 0 (upstream GitNexus#3818); impact and context then lose symbols
+  and callers without any error. Drop the guard once gitnexus ships LadybugDB 0.22 or later.
+
 ## 0.4.0
 
 - New skill `batch-in-code`: fold many related, mechanical tool calls into one Bash script that prints a short,
