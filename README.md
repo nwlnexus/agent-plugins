@@ -20,8 +20,9 @@ which contains everything below. The session contract is injected by a `SessionS
 /plugin install agent-harness@nwlnexus
 ```
 
-Hosts still on nix-darwin-hm get the same pieces through the `agent-skills` flake input until they move to the
-plugin (nwlnexus/olympus-sdk#748, PL5). Don't enable both on one host: the hooks would run twice.
+The plugin delivers the contract and the hooks itself. Host configuration only declares the marketplace and
+enables the plugin; it does not copy the contract into any `CLAUDE.md`. Don't also install the contract or the
+hooks by hand on a host that has the plugin: they would run twice.
 
 ## Skills
 
@@ -41,12 +42,12 @@ plugin (nwlnexus/olympus-sdk#748, PL5). Don't enable both on one host: the hooks
 
 | File | What it is |
 | --- | --- |
-| [`fragments/session-contract.md`](fragments/session-contract.md) | The session contract (progress file, goal, verify-before-done, effort, registry, parallelism, naming, cross-session messages). Nix appends its body, without the frontmatter, to each Claude dir's global `CLAUDE.md` between managed markers. |
+| [`fragments/session-contract.md`](fragments/session-contract.md) | The session contract (progress file, goal, verify-before-done, effort, model selection, registry, parallelism, naming, git hygiene, multi-session work, cross-session messages). The plugin's `session-contract.sh` hook injects its body, without the frontmatter, at every session and subagent start. |
 | [`templates/progress.md`](templates/progress.md) | The progress-file template `long-task` copies (`skills/long-task/progress-template.md` links to it). Sections: Goal, Done-when checks, Plan (with a Blast radius subsection for repos with a GitNexus index), Evidence log, Decisions, Blocked-on, Next. |
 | [`hooks/session-contract.sh`](hooks/session-contract.sh) | SessionStart and SubagentStart hook of the `agent-harness` plugin (POSIX sh, tests in `tests/session-contract.sh`). Prints the body of `fragments/session-contract.md`, frontmatter stripped, as `additionalContext` with `hookEventName` set from its first argument (`SubagentStart`, otherwise `SessionStart`), because a `CLAUDE.md` inside a plugin is not loaded. Prints nothing if the fragment or `jq` is missing. Always exits 0. Wired in `hooks/hooks.json` together with the other hooks. |
-| [`hooks/progress-stale.sh`](hooks/progress-stale.sh) | Stop hook (POSIX sh, tests in `tests/progress-stale.sh`). Reads the hook JSON on stdin; when the work tree has a `docs/progress/*.md` file older than 20 minutes it prints `progress file <path> last updated <n> minutes ago`, otherwise nothing. Never prints a decision, always exits 0. Nix merges it into each Claude dir's `settings.json` as a `Stop` hook. |
+| [`hooks/progress-stale.sh`](hooks/progress-stale.sh) | Stop hook (POSIX sh, tests in `tests/progress-stale.sh`). Reads the hook JSON on stdin; when the work tree has a `docs/progress/*.md` file older than 20 minutes it prints `progress file <path> last updated <n> minutes ago`, otherwise nothing. Never prints a decision, always exits 0. Wired as a `Stop` hook in `hooks/hooks.json`. |
 | [`hooks/detect-changes-reminder.sh`](hooks/detect-changes-reminder.sh) | PreToolUse hook, matcher `Bash` (POSIX sh, tests in `tests/detect-changes-reminder.sh`). On a `git commit` in a repo with a GitNexus index (`.gitnexus/` in the work tree or the main checkout), when the session transcript (and its subagent transcripts) shows no `detect_changes` call since the last commit, it adds a reminder as PreToolUse `additionalContext`. Warns only: never sets a permission decision, always exits 0, silent when it cannot read the input, the transcript, git or `jq`. Wired in `hooks/hooks.json`. |
-| [`hooks/permission-denied-log.sh`](hooks/permission-denied-log.sh) | PermissionDenied hook (POSIX sh, tests in `tests/permission-denied-log.sh`). Reads the hook JSON on stdin and appends one line `{ts, account, cwd, tool, tool_input, reason}` to `${XDG_STATE_HOME:-$HOME/.local/state}/agent/denials.jsonl` (directory 0700, file 0600); `account` is the basename of `$CLAUDE_CONFIG_DIR` or `default`. Never writes to stdout, always exits 0. nix-darwin-hm (`home/cli/claude/harness.nix`) links it into each Claude dir and wires it as a `PermissionDenied` hook, matcher `*` (olympus-sdk#576, H19 layer 3). The `long-task` skill reads the last line before reporting a blocked merge. |
+| [`hooks/permission-denied-log.sh`](hooks/permission-denied-log.sh) | PermissionDenied hook (POSIX sh, tests in `tests/permission-denied-log.sh`). Reads the hook JSON on stdin and appends one line `{ts, account, cwd, tool, tool_input, reason}` to `${XDG_STATE_HOME:-$HOME/.local/state}/agent/denials.jsonl` (directory 0700, file 0600); `account` is the basename of `$CLAUDE_CONFIG_DIR` or `default`. Never writes to stdout, always exits 0. Wired as a `PermissionDenied` hook, matcher `*`, in `hooks/hooks.json`. The `long-task` skill reads the last line before reporting a blocked merge. |
 
 ## Layout
 
@@ -73,13 +74,9 @@ git clone https://github.com/nwlnexus/agent-skills ~/src/agent-skills
 ln -s ~/src/agent-skills/skills/gitnexus-no-churn ~/.claude/skills/gitnexus-no-churn
 ```
 
-Agents go in `~/.claude/agents/<name>.md` (user scope) or `.claude/agents/` (project scope). The
-contract fragment is plain Markdown after its frontmatter; append that part to `~/.claude/CLAUDE.md`.
-
-Nix users: consume the repo as a non-flake input and point `home.file` at `skills/<name>` and
-`agents/<name>.md` (this is how [`nwlnexus/nix-darwin-hm`](https://github.com/nwlnexus/nix-darwin-hm)
-installs them into every Claude config dir; it also keeps the fragment in a marked block of each
-dir's `CLAUDE.md`).
+Agents go in `~/.claude/agents/<name>.md` (user scope) or `.claude/agents/` (project scope). Without the
+plugin, the contract fragment is plain Markdown after its frontmatter; append that part to `~/.claude/CLAUDE.md`.
+The plugin is the supported route: it keeps skills, agents, hooks and the contract in step with each release.
 
 ## Contributing a skill
 
