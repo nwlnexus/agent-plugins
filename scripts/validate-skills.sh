@@ -5,9 +5,9 @@
 #                           symlinks inside a skill resolve and stay inside the repo.
 #   agents/<name>.md        frontmatter `name` (== file name, no `:`), non-empty `description`, and valid
 #                           `model` / `effort` / `memory` / `tools` values when set.
-#   fragments/<name>.md     frontmatter `name` (== file name), `description`, `target`; the body (what nix
-#                           appends to CLAUDE.md) starts with a `## ` heading, has no `# ` heading outside code
-#                           fences and never contains the managed-block markers.
+#   fragments/<name>.md     frontmatter `name` (== file name), `description`, `target`; the body (what the
+#                           session-contract hook injects) starts with a `## ` heading, has no `# ` heading
+#                           outside code fences and never contains the managed-block markers.
 #   templates/progress.md   has every section the long-task skill relies on (including ### Blast radius).
 #   hooks/<name>.sh         passes `sh -n` and shellcheck (when installed), is executable, has a row in
 #                           README.md, and its test tests/<name>.sh (required) passes.

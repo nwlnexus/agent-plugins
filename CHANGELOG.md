@@ -6,6 +6,17 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.5.0
+
+- Session contract: three generic rules move in from hand-kept global instructions. **Model selection** (tiers
+  fable, opus, sonnet, haiku with when to use each; opus by default; when to escalate or drop; `model` set on every
+  Agent and Workflow call; plans and specs state the model per task). **Git hygiene** (worktrees from an
+  up-to-date `origin/main`, local `main` brought current after the work, stale worktrees and branches cleaned up
+  but never one another or a resumed agent may still use). **Other sessions may work in the same codebase**
+  (coordinate to avoid collisions and duplicate builds).
+- README: the plugin's hooks deliver the contract and hooks; host configuration only enables the plugin.
+- New `.claude/CLAUDE.md` with this repo's own rules (under `.claude/` because a `CLAUDE.md` at the plugin root fails `claude plugin validate --strict`).
+
 ## 0.4.1
 
 - `gitnexus-no-churn`: the refresh script now checks the index after each incremental refresh and rebuilds with
