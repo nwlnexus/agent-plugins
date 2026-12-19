@@ -48,6 +48,41 @@ hooks by hand on a host that has the plugin: they would run twice.
 | [`hooks/progress-stale.sh`](hooks/progress-stale.sh) | Stop hook (POSIX sh, tests in `tests/progress-stale.sh`). Reads the hook JSON on stdin; when the work tree has a `docs/progress/*.md` file older than 20 minutes it prints `progress file <path> last updated <n> minutes ago`, otherwise nothing. Never prints a decision, always exits 0. Wired as a `Stop` hook in `hooks/hooks.json`. |
 | [`hooks/detect-changes-reminder.sh`](hooks/detect-changes-reminder.sh) | PreToolUse hook, matcher `Bash` (POSIX sh, tests in `tests/detect-changes-reminder.sh`). On a `git commit` in a repo with a GitNexus index (`.gitnexus/` in the work tree or the main checkout), when the session transcript (and its subagent transcripts) shows no `detect_changes` call since the last commit, it adds a reminder as PreToolUse `additionalContext`. Warns only: never sets a permission decision, always exits 0, silent when it cannot read the input, the transcript, git or `jq`. Wired in `hooks/hooks.json`. |
 | [`hooks/permission-denied-log.sh`](hooks/permission-denied-log.sh) | PermissionDenied hook (POSIX sh, tests in `tests/permission-denied-log.sh`). Reads the hook JSON on stdin and appends one line `{ts, account, cwd, tool, tool_input, reason}` to `${XDG_STATE_HOME:-$HOME/.local/state}/agent/denials.jsonl` (directory 0700, file 0600); `account` is the basename of `$CLAUDE_CONFIG_DIR` or `default`. Never writes to stdout, always exits 0. Wired as a `PermissionDenied` hook, matcher `*`, in `hooks/hooks.json`. The `long-task` skill reads the last line before reporting a blocked merge. |
+| [`hooks/pr-watch-start.sh`](hooks/pr-watch-start.sh) | PostToolUse hook, matcher `Bash` (POSIX sh, tests in `tests/pr-watch-start.sh`). After `gh pr create`, `gh pr ready`, `gh pr edit … --add-label …automerge` or `git push --force*` it starts or refreshes one detached `scripts/pr-watch` watcher for that PR (PR from the tool output, the command, the pushed branch or the current branch) and subscribes the session to it; adds one `additionalContext` line. Returns at once (timeout 5 s); exits 0. See "PR watching". |
+| [`hooks/pr-watch-wait.sh`](hooks/pr-watch-wait.sh) | Stop hook with `asyncRewake: true` (POSIX sh, tests in `tests/pr-watch-wait.sh`). Waits in the background for events on the session's watched PRs; on a CI failure, merge-queue drop, close, merge or watcher stop it writes them to stderr and exits 2, which wakes the session even when it is idle. One waiter per session, re-armed at every main-session Stop. See "PR watching". |
+| [`hooks/pr-watch-status.sh`](hooks/pr-watch-status.sh) | Stop, SessionEnd, UserPromptSubmit and SessionStart hook (POSIX sh, tests in `tests/pr-watch-status.sh`). Stop: a user-visible `systemMessage` listing the session's PRs whose merge is not confirmed (never blocks). SessionEnd: the same list on stderr. UserPromptSubmit and SessionStart: events the waiter did not deliver, as `additionalContext` (SessionStart adds the unconfirmed list). See "PR watching". |
+| [`scripts/pr-watch`](scripts/pr-watch) | The PR watcher (bash 3.2+, `gh`, `jq`; tests in `tests/pr-watch.sh`). Foreground: `pr-watch [-R owner/repo] [--enqueue\|--no-enqueue] [--deploy] [--exit-on-action] PR…`. Hook-driven: `start`, `list`, `pending`, `wait`, `stop`. See "PR watching". |
+
+## PR watching
+
+Watching a PR through CI to merge is a fixed sequence, so the plugin runs it from hooks instead of relying on the
+model to start a watcher:
+
+1. **Start.** `pr-watch-start` (PostToolUse, Bash) sees `gh pr create`, `gh pr ready`, `gh pr edit … --add-label
+   automerge` or a force-push and runs `scripts/pr-watch start` detached. A lock under
+   `${XDG_STATE_HOME:-~/.local/state}/pr-watch/w/<owner>_<repo>_<n>/` keeps it to one watcher per repo and PR; a
+   later trigger only subscribes the session to the running one. The watcher follows new heads, reports CI
+   failures once per head, and stops at merge, close, or after `PR_WATCH_MAX_HOURS` (default 24).
+2. **Merge style, per repo.** The watcher reads the base branch rules: with a `merge_queue` rule it enqueues the PR
+   (`gh pr merge --squash --auto`) once every check on the head is green; otherwise (a label-driven `automerge`
+   workflow, or manual merges) it only watches. `--enqueue` / `--no-enqueue` override this in foreground use.
+3. **Wake.** `pr-watch-wait` is a `Stop` hook with `asyncRewake: true`. It waits for the session's undelivered
+   events (CI-FAIL, MERGED, CLOSED, DROPPED, DEPLOY, ACTION, ENQUEUE-REFUSED, STOPPED) and exits 2 with them on
+   stderr; Claude Code then wakes the session, idle or not, and shows them as a system reminder. Per the
+   [hooks reference](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background), only `asyncRewake` with
+   exit 2 wakes an idle session; a plain `async` hook's output waits for the next prompt. Its `timeout` is 24 h.
+4. **Fallback.** Events that arrive while no waiter runs (the session was closed or restarted) are delivered by
+   `pr-watch-status` at the next prompt or session start.
+5. **Report.** At `Stop`, `pr-watch-status` shows the user which PRs are not merged yet; at `SessionEnd` it prints
+   the same list. It never blocks the turn.
+
+Subagents: their tool calls fire the same PostToolUse hook, and their `Stop` is `SubagentStop`, so a watcher a
+subagent starts reports to the parent session. Auth is whatever `gh` uses in the session (`GH_TOKEN`,
+`GITHUB_TOKEN` or `gh auth login`); nothing is sourced. `PR_WATCH_HOOKS=0` turns the hooks off;
+`PR_WATCH_DEPLOY=1` makes detached watchers also report the workflow runs on the merge commit. By hand:
+`"${CLAUDE_PLUGIN_ROOT}"/scripts/pr-watch list` shows every watcher, `… stop -R owner/repo <n>` stops one, and
+`… -R owner/repo <n>` watches in the foreground. The CLI is in `scripts/`, not `bin/`, because claude.ai and
+Cowork do not install a plugin with a top-level `bin/` directory.
 
 ## Layout
 
@@ -55,6 +90,7 @@ hooks by hand on a host that has the plugin: they would run twice.
 skills/<name>/SKILL.md        # frontmatter: name, description (the trigger) + the procedure
 skills/<name>/scripts/…       # anything the procedure copies into a target repo
 hooks/<name>.sh               # POSIX sh hook scripts (Claude Code hook JSON on stdin); tests in tests/<name>.sh
+scripts/pr-watch              # the PR watcher the pr-watch-* hooks drive; tests in tests/pr-watch.sh
 agents/<name>.md              # Claude Code subagent: frontmatter (name, description, tools, model, effort, memory) + system prompt
 fragments/<name>.md           # text appended to a managed file; frontmatter (name, description, target) is stripped
 templates/<name>.md           # files a skill copies into a target repo
