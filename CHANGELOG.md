@@ -6,6 +6,29 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.7.0
+
+- New skill `diagnose` (model-invoked): debugging that starts from one red check that fails on the exact bug, then
+  minimises, ranks 3 to 5 falsifiable hypotheses, probes one variable at a time with tagged debug logs, fixes with
+  a regression test at a real seam and cleans up.
+- New skill `grilling` (model-invoked): interviews in rounds over the decision frontier, numbered questions each
+  with a recommended answer, facts looked up by the agent, action only after the user confirms.
+- New skill `retro` (user-invoked): ranks environment changes (checks, hooks, pointers, access, removals) from a
+  session's transcript, denial log and progress file; changes nothing until the owner picks.
+- New skill `writing-for-agents` (model-invoked): how to write and prune text an agent reads (pointers, completion
+  criteria, positive wording, one meaning in one place, no-op hunting).
+- `claim-verifier`: a SPEC section compares the diff with the Goal; a clause whose implementation contradicts it
+  fails, unrequested behaviour is a note.
+- `long-task`: a slicing rule in planning (vertical slices, expand-contract for wide changes, serialise PRs that
+  share golden files) and a Merge danger block (door, blast radius, before/after evidence) in the PR body, as
+  information, not a gate.
+- Session contract: a phase boundary rule; duplicates and procedure already in `long-task` pruned (5,619 to 4,951
+  bytes). Subagents now get `fragments/subagent-contract.md`, a tested subset (1,573 bytes), instead of the full
+  contract; the hook falls back to the session contract when that file is missing.
+- Issue templates: task and feature templates gain Current behaviour, Desired behaviour and Out of scope fields
+  (feature's Proposed Solution becomes Desired behaviour).
+- Ideas adapted from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), rewritten for this harness.
+
 ## 0.6.0
 
 - **PR watching as hooks, not a model step** (#26). New `scripts/pr-watch` (bash 3.2+, `gh`, `jq`): follows a PR

@@ -15,3 +15,5 @@
   entry in the same PR. After merge, on updated `main`, `claude plugin tag --push` creates the
   `agent-harness--v<version>` tag (see `CHANGELOG.md`, Releasing).
 - **Merge.** Open a ready PR and label it `automerge`; it squash-merges once the required checks pass.
+- **Subagent contract.** `fragments/subagent-contract.md` holds only a subset of the session contract, in the same
+  or fewer words. A rule changes in the session contract first; then trim or update the subagent copy.
