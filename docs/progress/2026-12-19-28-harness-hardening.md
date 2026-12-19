@@ -16,7 +16,7 @@
 
 | # | Check (command) | Expected result | Last result | Commit |
 | --- | --- | --- | --- | --- |
-| 1 | `sh scripts/validate-skills.sh` | exit 0; `ok:` for diagnose, retro, writing-for-agents, grilling | PASS: `ok: skill diagnose|grilling|retro|writing-for-agents`, exit 0 | 3470750 |
+| 1 | `sh scripts/validate-skills.sh` | exit 0; `ok:` for diagnose, retro, writing-for-agents, grilling | PASS: `ok: skill` for all four, exit 0 | 3470750 |
 | 2 | `claude plugin validate . --strict` | exit 0 | PASS: `✔ Validation passed` | 3470750 |
 | 3 | `grep -c 'SPEC' agents/claim-verifier.md` | >= 2 | PASS: 6 | 3470750 |
 | 4 | `grep -cE` for `Merge danger` or `expand-contract` in `skills/long-task/SKILL.md` | >= 2 | PASS: 2 | 3470750 |
