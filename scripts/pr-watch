@@ -21,7 +21,7 @@
 #   - notices a new head (a push) and restarts that wait for the new head;
 #   - notices when the PR falls out of the merge queue unmerged, re-enqueues it once per head if its checks are
 #     still green, and flags it if it drops again;
-#   - reports CI failures by check name, once per head;
+#   - reports CI failures by check name, once per head (drafts included; a draft is never enqueued);
 #   - reports the merge with its commit and, with --deploy, the result of every workflow run for that commit.
 #
 # Merge style is detected per repo from the base branch's rules (GET /repos/{repo}/rules/branches/{base}): a
@@ -155,8 +155,6 @@ watch_loop() { # uses: repo owner name prs enqueue_opt deploy exit_on_action int
         [ -n "$(get head "$n")" ] && emit "HEAD $repo#$n moved $(get head "$n" | cut -c1-8) -> $short; waiting for its checks"
         put head "$n" "$oid"; put queued "$n" 0; put dropped "$n" ""
       fi
-      [ "$draft" = true ] && continue
-
       if [ -n "$failing" ]; then
         if [ "$(get failed "$n")" != "$oid" ]; then
           put failed "$n" "$oid"
@@ -165,6 +163,9 @@ watch_loop() { # uses: repo owner name prs enqueue_opt deploy exit_on_action int
         fi
         continue
       fi
+
+      # A draft still reports CI failures (above) but is never enqueued.
+      [ "$draft" = true ] && continue
 
       if [ "$inq" = true ]; then
         [ "$(get queued "$n")" = 0 ] && emit "QUEUED $repo#$n at $short"
@@ -205,7 +206,10 @@ watch_loop() { # uses: repo owner name prs enqueue_opt deploy exit_on_action int
       done
       exit 0
     fi
-    sleep "$interval"
+    # In the background and waited for, so a TERM from `pr-watch stop` ends the watcher at once rather than after
+    # the sleep (bash runs traps only between foreground commands).
+    sleep "$interval" &
+    wait $! 2>/dev/null
   done
 }
 

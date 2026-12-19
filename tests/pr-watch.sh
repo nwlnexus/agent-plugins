@@ -44,6 +44,22 @@ check "ci fail: exit 10" [ "$rc" = 10 ]
 check "ci fail: CI-FAIL names the check" has "$out" 'CI-FAIL acme/widgets#6 at abcdef12: validate'
 check "ci fail: ACTION line" has "$out" 'ACTION acme/widgets#6 CI failed'
 
+# 2b. a draft PR still reports a CI failure
+reset
+mkpr "$FAKE_GH/pr-16.json" 16 OPEN abcdef1234567890 true false "$RED"
+out=$(bash "$prw" -R acme/widgets --exit-on-action 16 2>&1)
+rc=$?
+check "draft ci fail: exit 10" [ "$rc" = 10 ]
+check "draft ci fail: CI-FAIL line" has "$out" 'CI-FAIL acme/widgets#16 at abcdef12: validate'
+
+# 2c. a green draft in a merge-queue repo is not enqueued
+reset
+echo '[{"type":"merge_queue"}]' >"$FAKE_GH/rules.json"
+mkpr "$FAKE_GH/pr-17.json" 17 OPEN abcdef1234567890 true false "$GREEN"
+(sleep 1 && mkpr "$FAKE_GH/pr-17.json" 17 CLOSED abcdef1234567890 true false "$GREEN") &
+bash "$prw" -R acme/widgets 17 >/dev/null 2>&1
+check "draft green: never enqueued" sh -c "! grep -q '^pr merge' '$FAKE_GH/calls'"
+
 # 3. merge-queue repo, checks green: detects the queue and enqueues
 reset
 echo '[{"type":"merge_queue"},{"type":"pull_request"}]' >"$FAKE_GH/rules.json"
@@ -126,11 +142,19 @@ w10="$PR_WATCH_STATE_DIR/w/acme_widgets_10"
 moved() { grep -q 'HEAD acme/widgets#10 moved abcdef12 -> 12345678' "$w10/log"; }
 check "detached: new head followed" until_true 50 moved
 
-# 10. stop, and a watcher whose process died is reported as died
+# 10. stop (promptly, even mid-sleep), and a watcher whose process died is reported as died
 out=$(bash "$prw" stop -R acme/widgets 10)
 check "stop: stops it" has "$out" 'stopped the watcher for acme/widgets#10'
 gone10() { [ ! -d "$w10/lock" ]; }
 check "stop: lock released" until_true 50 gone10
+mkpr "$FAKE_GH/pr-18.json" 18 OPEN abcdef1234567890 false false "$RUNNING"
+PR_WATCH_INTERVAL=30 bash "$prw" start --session s3 -R acme/widgets 18 >/dev/null
+w18="$PR_WATCH_STATE_DIR/w/acme_widgets_18"
+sleeping() { grep -q 'STYLE acme/widgets#18' "$w18/log"; }
+until_true 50 sleeping
+bash "$prw" stop -R acme/widgets 18 >/dev/null
+gone18() { [ ! -d "$w18/lock" ]; }
+check "stop: a watcher in a 30 s sleep ends within 2 s" until_true 20 gone18
 check "stop: listed as stopped" has "$(bash "$prw" list --session s3)" 'acme/widgets#10	stopped'
 mkdir -p "$PR_WATCH_STATE_DIR/w/acme_widgets_11/lock"
 echo acme/widgets >"$PR_WATCH_STATE_DIR/w/acme_widgets_11/repo"

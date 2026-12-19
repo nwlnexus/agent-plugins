@@ -4,7 +4,7 @@
 - **Branch / worktree:** `feat/26-pr-watch-hook` in `.worktrees/26-pr-watch-hook`
 - **Session:** `personal-agent-plugins-26` (subagent); registry id `9109a43d-1f94-4179-bf6e-a3d25ae343b9`
 - **Started:** 2026-12-19 · **Turn cap:** 120
-- **Draft PR:** https://github.com/nwlnexus/agent-plugins/pull/27
+- **Draft PR:** <https://github.com/nwlnexus/agent-plugins/pull/27>
 
 ## Goal
 
@@ -24,7 +24,7 @@ exactly one watcher (Evidence log). Progress file current until removal. Or stop
 | --- | --- | --- | --- | --- |
 | 1 | `sh scripts/validate-skills.sh` | exit 0 | PASS | 4dbd78a |
 | 2 | `claude plugin validate . --strict` | exit 0 | PASS | 4dbd78a |
-| 3 | `sh tests/pr-watch.sh` | `0 failed` | PASS (44) | 4dbd78a |
+| 3 | `sh tests/pr-watch.sh` | `0 failed` | PASS (48) | next |
 | 4 | `sh tests/pr-watch-start.sh` | `0 failed` | PASS (26) | 4dbd78a |
 | 5 | `sh tests/pr-watch-wait.sh` | `0 failed` | PASS (17) | 4dbd78a |
 | 6 | `sh tests/pr-watch-status.sh` | `0 failed` | PASS (21) | 4dbd78a |
@@ -82,6 +82,10 @@ Blast radius: no index (shell plugin repo; no `.gitnexus/`).
 | 15:39 | real PR: `hooks/pr-watch-start.sh` fed 4 PostToolUse payloads for #27 (create x2, `git push --force-with-lease`, `gh pr edit 27 --add-label automerge`), real gh | 0 | hook 0.02s each; hook.log: 1x `started a watcher for nwlnexus/agent-plugins#27 (pid 1538185`, 3x `already watching`; process groups for `pr-watch run --key nwlnexus_agent-plugins_27`: `1`; log `STYLE nwlnexus/agent-plugins#27 no merge queue on main: watch only` | 4dbd78a |
 | 15:41 | live wake test: `claude --plugin-dir <worktree>` in a throwaway tmux socket; model ran `pr-watch start --session $CLAUDE_CODE_SESSION_ID ...`, turn ended (Stop systemMessage shown: `pr-watch: not merged yet: nwlnexus/agent-plugins#27 (watching ...)`), session idle; appended a CI-FAIL line to the watcher log | 0 | idle session woke by itself: `● Stop hook feedback` / `● WOKE 2026-12-19 15:42:06 CI-FAIL nwlnexus/agent-plugins#27 at deadbeef: synthetic-wake-test`; waiter re-armed (new pid 1541981) | 4dbd78a |
 | 15:43 | same session `/exit` | 0 | `SessionEnd hook [command hook 2] failed: pr-watch: not merged yet: nwlnexus/agent-plugins#27 (watching ...)`; no `pr-watch wait` process left after exit | 4dbd78a |
+| 15:44 | claim-verifier (sonnet) on 4b5fb6d | - | `VERDICT: FAIL` only because CI was pending; checks 1-8 PASS | 4b5fb6d |
+| 15:45 | CI on 4b5fb6d; watcher log | - | validate failed (markdownlint MD034 bare URL in this file); the real watcher logged no CI-FAIL: a draft PR skipped failure reporting (inherited `[ draft ] && continue`) | 4b5fb6d |
+| 15:46 | fix: drafts report CI failures (never enqueued); `stop` ends a sleeping watcher at once; tests `draft ci fail`, `draft green: never enqueued`, `stop: a watcher in a 30 s sleep ends within 2 s`; `sh tests/pr-watch.sh` | 0 | `48 passed, 0 failed` | next |
+| 15:46 | real re-check: 3 concurrent PostToolUse push payloads for #27 with real gh | 0 | 1x `started`, 2x `already watching`; process groups `1`; log `CI-FAIL nwlnexus/agent-plugins#27 at 4b5fb6da: validate`; `pr-watch pending --session real-check-1` delivered it | next |
 
 ## Decisions
 
