@@ -11,6 +11,7 @@
 #   templates/progress.md   has every section the long-task skill relies on (including ### Blast radius).
 #   hooks/<name>.sh         passes `sh -n` and shellcheck (when installed), is executable, has a row in
 #                           README.md, and its test tests/<name>.sh (required) passes.
+#   scripts/pr-watch        passes `bash -n` and shellcheck, is executable, and tests/pr-watch.sh passes.
 # Every frontmatter block must parse as a YAML mapping (checked with python3 + PyYAML when available, so a
 # stray ` #` or `: ` in a plain scalar cannot silently truncate a description).
 set -u
@@ -185,5 +186,19 @@ for hook in "$ROOT"/hooks/*.sh; do
   fi
   ok "hook $name"
 done
+
+# --- scripts/pr-watch (the CLI the pr-watch-* hooks drive) ------------------------------------------------------
+start=$errors
+prw="$ROOT/scripts/pr-watch"
+if [ -f "$prw" ]; then
+  bash -n "$prw" || err "scripts/pr-watch: syntax error"
+  [ -x "$prw" ] || err "scripts/pr-watch: not executable"
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck "$prw" || err "scripts/pr-watch: shellcheck failed"
+    shellcheck "$ROOT/tests/pr-watch.sh" || err "scripts/pr-watch: shellcheck failed on tests/pr-watch.sh"
+  fi
+  sh "$ROOT/tests/pr-watch.sh" >/dev/null || err "scripts/pr-watch: tests/pr-watch.sh failed (run it to see which check)"
+  ok "scripts/pr-watch"
+fi
 
 exit $fail

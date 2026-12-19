@@ -1,0 +1,483 @@
+#!/usr/bin/env bash
+# pr-watch: follow pull requests through CI, the merge queue and (optionally) the deploy, without a model polling
+# them. Part of the agent-harness plugin; the plugin's hooks start it on their own (see README.md, "PR watching").
+#
+#   pr-watch [-R owner/repo] [--enqueue|--no-enqueue] [--deploy] [--exit-on-action] [--interval S] PR...
+#       Watch in the foreground: one line per event on stdout and in a log file.
+#   pr-watch start --session ID [--dir D] [-R owner/repo] (PR | --current | --branch B)
+#       Start one detached watcher for the PR, or refresh the one already running (idempotent), and subscribe the
+#       session ID to its events. --current / --branch resolve the PR of the checked-out / named branch in D.
+#   pr-watch list [--session ID] [--unconfirmed]
+#       Watchers with their state: live, merged, closed, stopped, or died (process gone, merge unconfirmed).
+#   pr-watch pending --session ID      Print the session's undelivered events (and mark them delivered).
+#   pr-watch wait --session ID [--timeout S]
+#       Block until the session has undelivered events, print them and exit 0. Exit 3 when nothing is being
+#       watched and nothing is pending, 4 at the timeout. One waiter per session: a new one replaces the old.
+#   pr-watch stop [-R owner/repo] PR   Stop a detached watcher.
+#
+# For each PR the watcher:
+#   - waits until every check on the CURRENT head is pass or skipping, then enqueues it (`gh pr merge --squash
+#     --auto`) when the repo merges through a merge queue;
+#   - notices a new head (a push) and restarts that wait for the new head;
+#   - notices when the PR falls out of the merge queue unmerged, re-enqueues it once per head if its checks are
+#     still green, and flags it if it drops again;
+#   - reports CI failures by check name, once per head;
+#   - reports the merge with its commit and, with --deploy, the result of every workflow run for that commit.
+#
+# Merge style is detected per repo from the base branch's rules (GET /repos/{repo}/rules/branches/{base}): a
+# `merge_queue` rule means enqueue on green; anything else (a label-driven automerge workflow, manual merges)
+# means watch only. --enqueue / --no-enqueue override the detection.
+#
+# Why enqueue only on green: GitHub's merge queue drops an entry whose required checks on the head are not
+# finished, and `--auto` enqueues at once in a repo with a queue rather than staying armed.
+#
+# Auth: whatever `gh` uses in the calling environment (GH_TOKEN, GITHUB_TOKEN or gh's own login). Nothing else.
+# State: ${PR_WATCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pr-watch}.
+# Environment: PR_WATCH_INTERVAL (seconds between polls, default 60), PR_WATCH_MAX_HOURS (detached watcher
+# lifetime, default 24), PR_WATCH_DEPLOY=1 (detached watchers also report the deploy runs).
+# Portable: bash 3.2 or later (no associative arrays), GNU or BSD userland; needs gh and jq.
+set -uo pipefail
+
+PROG=$0
+STATE=${PR_WATCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pr-watch}
+WAKE_RE='^[^ ]+ [^ ]+ (MERGED|CLOSED|CI-FAIL|ACTION|DEPLOY|DROPPED|ENQUEUE-REFUSED|STOPPED) '
+
+die() { echo "pr-watch: $*" >&2; exit 2; }
+usage() { sed -n '4,18p' "$PROG" | sed 's/^# \{0,1\}//'; }
+alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+now() { date +%s; }
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+
+# key <owner/repo> <n>: the state directory name. GitHub owners have no `_`, so the key is unambiguous.
+key() { printf '%s_%s_%s' "${1%%/*}" "${1#*/}" "$2"; }
+
+# repo_of <dir>: owner/name of the GitHub repo checked out in dir.
+repo_of() { (cd "${1:-.}" 2>/dev/null && gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null); }
+
+# ---------------------------------------------------------------------------------------------------------------
+# The watch loop (foreground and detached). Per-PR state lives in variables named <field>_<n> (n is numeric).
+# ---------------------------------------------------------------------------------------------------------------
+get() { eval "printf '%s' \"\${$1_$2:-}\""; }
+put() { eval "$1_$2=\$3"; }
+
+emit() {
+  local line
+  line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+  [ "$fg" = 1 ] && echo "$line"
+  echo "$line" >>"$log"
+}
+action() {
+  emit "ACTION $*"
+  [ "$exit_on_action" = 1 ] && exit 10
+  return 0
+}
+
+pr_state() { # prints, 0x1f-separated: state headOid isDraft inQueue pending failing total mergeSha baseRef
+  # shellcheck disable=SC2016 # the jq program is single-quoted on purpose
+  gh api graphql -f query="query{repository(owner:\"$owner\",name:\"$name\"){pullRequest(number:$1){state isDraft isInMergeQueue headRefOid baseRefName mergeCommit{oid} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}" \
+    --jq '.data.repository.pullRequest as $p
+      | ($p.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // []) as $c
+      | [ $p.state, $p.headRefOid, $p.isDraft, $p.isInMergeQueue,
+          ([$c[] | select((.status // "COMPLETED") != "COMPLETED" or (.state // "") == "PENDING" or (.state // "") == "EXPECTED")] | length),
+          ([$c[] | select(((.conclusion // .state // "") | test("FAILURE|CANCELLED|TIMED_OUT|ERROR|ACTION_REQUIRED|STARTUP_FAILURE")))] | map(.name // .context) | join(",")),
+          ($c | length),
+          ($p.mergeCommit.oid // ""),
+          ($p.baseRefName // "") ] | map(tostring) | join("\u001f")'
+}
+
+# merge_style <base>: "queue" when the base branch has a merge_queue rule, else "watch".
+merge_style() {
+  local n
+  n=$(gh api "repos/$repo/rules/branches/$1" --jq '[.[] | select(.type == "merge_queue")] | length' 2>/dev/null) || n=0
+  case $n in '' | *[!0-9]*) n=0 ;; esac
+  if [ "$n" -gt 0 ]; then echo queue; else echo watch; fi
+}
+
+finish() { # <n> <final state line>: a detached watcher records how it ended
+  put fin "$1" 1
+  [ -n "$wdir" ] && printf '%s\n' "$2" >"$wdir/done"
+  return 0
+}
+
+watch_loop() { # uses: repo owner name prs enqueue_opt deploy exit_on_action interval fg log wdir deadline
+  local n out state oid draft inq pending failing total msha base short runs res all_done enq
+  for n in $prs; do
+    put head "$n" ""; put queued "$n" 0; put dropped "$n" ""; put failed "$n" ""; put fin "$n" 0
+    put errs "$n" 0; put dsha "$n" ""; put enq "$n" "$enqueue_opt"
+  done
+  while :; do
+    all_done=1
+    for n in $prs; do
+      [ "$(get fin "$n")" = 1 ] && continue
+      all_done=0
+      if ! out=$(pr_state "$n" 2>/dev/null) || [ -z "$out" ]; then
+        put errs "$n" $(($(get errs "$n") + 1))
+        [ "$(get errs "$n")" -ge 10 ] && { put errs "$n" 0; action "$repo#$n GitHub API failed 10 times in a row"; }
+        continue
+      fi
+      put errs "$n" 0
+      # US (0x1f), not a tab: bash collapses runs of whitespace IFS, so an empty field would shift the rest.
+      IFS=$'\x1f' read -r state oid draft inq pending failing total msha base <<<"$out"
+      short=${oid:0:8}
+      enq=$(get enq "$n")
+      if [ -z "$enq" ]; then
+        enq=$(merge_style "${base:-main}")
+        put enq "$n" "$enq"
+        if [ "$enq" = queue ]; then
+          emit "STYLE $repo#$n merge queue on $base: enqueue when checks are green"
+        else
+          emit "STYLE $repo#$n no merge queue on $base: watch only"
+        fi
+      fi
+
+      if [ "$state" = MERGED ]; then
+        if [ -z "$(get dsha "$n")" ]; then emit "MERGED $repo#$n as ${msha:0:8}"; put dsha "$n" "$msha"; fi
+        if [ "$deploy" = 0 ]; then finish "$n" "MERGED $repo#$n ${msha:0:8}"; continue; fi
+        runs=$(gh run list -R "$repo" --commit "$msha" --json name,status,conclusion 2>/dev/null || echo '[]')
+        if [ "$(jq 'length' <<<"$runs")" -gt 0 ] && [ "$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")" = 0 ]; then
+          res=$(jq -r '[.[]|"\(.name)=\(.conclusion)"]|join(" ")' <<<"$runs")
+          emit "DEPLOY $repo#$n ${msha:0:8}: $res"
+          finish "$n" "MERGED $repo#$n ${msha:0:8}; deploy: $res"
+          if jq -e '[.[]|select(.conclusion!="success" and .conclusion!="skipped")]|length>0' <<<"$runs" >/dev/null; then
+            action "$repo#$n deploy on ${msha:0:8} did not fully succeed"
+          fi
+        fi
+        continue
+      fi
+      if [ "$state" = CLOSED ]; then
+        emit "CLOSED $repo#$n unmerged"
+        finish "$n" "CLOSED $repo#$n unmerged"
+        action "$repo#$n was closed without merging"
+        continue
+      fi
+
+      if [ "$oid" != "$(get head "$n")" ]; then
+        [ -n "$(get head "$n")" ] && emit "HEAD $repo#$n moved $(get head "$n" | cut -c1-8) -> $short; waiting for its checks"
+        put head "$n" "$oid"; put queued "$n" 0; put dropped "$n" ""
+      fi
+      [ "$draft" = true ] && continue
+
+      if [ -n "$failing" ]; then
+        if [ "$(get failed "$n")" != "$oid" ]; then
+          put failed "$n" "$oid"
+          emit "CI-FAIL $repo#$n at $short: $failing"
+          [ "$exit_on_action" = 1 ] && action "$repo#$n CI failed at $short: $failing"
+        fi
+        continue
+      fi
+
+      if [ "$inq" = true ]; then
+        [ "$(get queued "$n")" = 0 ] && emit "QUEUED $repo#$n at $short"
+        put queued "$n" 1
+        continue
+      fi
+
+      # Not in the queue, open, not failing.
+      if [ "$(get queued "$n")" = 1 ]; then
+        put queued "$n" 0
+        if [ "$(get dropped "$n")" = "$oid" ]; then
+          emit "DROPPED $repo#$n from the queue again at $short"
+          action "$repo#$n dropped from the merge queue twice at $short"
+          continue
+        fi
+        put dropped "$n" "$oid"
+        emit "DROPPED $repo#$n from the queue at $short; will re-enqueue when its checks are green"
+      fi
+      if [ "$total" -gt 0 ] && [ "$pending" = 0 ] && [ "$enq" = queue ]; then
+        if gh pr merge "$n" -R "$repo" --squash --auto >/dev/null 2>&1 || gh pr merge "$n" -R "$repo" --auto >/dev/null 2>&1; then
+          emit "ENQUEUED $repo#$n at $short (checks green: $total)"
+          put queued "$n" 1
+        else
+          emit "ENQUEUE-REFUSED $repo#$n at $short"
+          action "$repo#$n could not be enqueued at $short"
+        fi
+      fi
+    done
+    if [ "$all_done" = 1 ]; then
+      [ "$fg" = 1 ] && emit "DONE all watched PRs are merged or closed"
+      exit 0
+    fi
+    if [ -n "$deadline" ] && [ "$(now)" -ge "$deadline" ]; then
+      for n in $prs; do
+        [ "$(get fin "$n")" = 1 ] && continue
+        emit "STOPPED $repo#$n after ${PR_WATCH_MAX_HOURS:-24}h without a merge; run pr-watch start again to keep watching"
+        finish "$n" "STOPPED $repo#$n at the lifetime limit"
+      done
+      exit 0
+    fi
+    sleep "$interval"
+  done
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Detached watchers: $STATE/w/<key>/{repo,pr,log,sessions,started,done,lock/pid}, cursors in $STATE/s/<session>/.
+# ---------------------------------------------------------------------------------------------------------------
+watcher_pid() { cat "$1/lock/pid" 2>/dev/null; }
+
+# status_of <wdir>: live | done | died | starting
+status_of() {
+  local pid
+  if [ -d "$1/lock" ]; then
+    pid=$(watcher_pid "$1")
+    if alive "$pid"; then echo live; return; fi
+    if [ -z "$pid" ] && [ $(($(now) - $(mtime "$1/lock"))) -lt 15 ]; then echo starting; return; fi
+  fi
+  if [ -f "$1/done" ]; then echo "done"; else echo died; fi
+}
+
+subscribe() { # <wdir> <session>: add the session and start its cursor at the end of the log (no replay)
+  local sdir
+  [ -n "$2" ] || return 0
+  grep -qxF "$2" "$1/sessions" 2>/dev/null || printf '%s\n' "$2" >>"$1/sessions"
+  sdir="$STATE/s/$2"
+  mkdir -p "$sdir"
+  [ -f "$sdir/$(basename "$1")" ] || wc -c <"$1/log" | tr -d ' ' >"$sdir/$(basename "$1")"
+}
+
+detach() { # run a command detached from this process group, output to a file
+  local out=$1
+  shift
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$@" </dev/null >>"$out" 2>&1 &
+  else
+    nohup "$@" </dev/null >>"$out" 2>&1 &
+  fi
+  echo $!
+}
+
+cmd_start() {
+  local session="" dir="." r="" pr="" current=0 branch="" k wdir pid st
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --session) session=$2; shift 2 ;;
+      --dir) dir=$2; shift 2 ;;
+      -R | --repo) r=$2; shift 2 ;;
+      --current) current=1; shift ;;
+      --branch) branch=$2; shift 2 ;;
+      *) pr=${1#\#}; shift ;;
+    esac
+  done
+  case $pr in
+    https://github.com/*/pull/*)
+      r=$(printf '%s' "$pr" | sed -n 's#https://github.com/\([^/]*/[^/]*\)/pull/.*#\1#p')
+      pr=$(printf '%s' "$pr" | sed -n 's#.*/pull/\([0-9]*\).*#\1#p')
+      ;;
+  esac
+  if [ -z "$pr" ] && { [ "$current" = 1 ] || [ -n "$branch" ]; }; then
+    local view
+    # shellcheck disable=SC2086 # $branch is empty or one branch name
+    view=$(cd "$dir" 2>/dev/null && gh pr view $branch ${r:+-R "$r"} --json number,url,state 2>/dev/null) || view=
+    [ -n "$view" ] || { echo "pr-watch: no pull request for ${branch:-the current branch} in $dir"; return 0; }
+    [ "$(jq -r .state <<<"$view")" = OPEN ] || { echo "pr-watch: $(jq -r .url <<<"$view") is not open"; return 0; }
+    pr=$(jq -r .number <<<"$view")
+    r=$(jq -r .url <<<"$view" | sed -n 's#https://github.com/\([^/]*/[^/]*\)/pull/.*#\1#p')
+  fi
+  case $pr in '' | *[!0-9]*) die "start: need a PR number, URL, --current or --branch" ;; esac
+  [ -n "$r" ] || r=$(repo_of "$dir") || true
+  [ -n "$r" ] || die "start: no repo for $dir; pass -R owner/repo"
+
+  k=$(key "$r" "$pr")
+  wdir="$STATE/w/$k"
+  mkdir -p "$wdir"
+  printf '%s\n' "$r" >"$wdir/repo"
+  printf '%s\n' "$pr" >"$wdir/pr"
+  touch "$wdir/log"
+  subscribe "$wdir" "$session"
+  # Prune records of watchers that ended more than a week ago.
+  find "$STATE/w" -mindepth 2 -maxdepth 2 -name "done" -mtime +7 2>/dev/null | while read -r f; do rm -rf "$(dirname "$f")"; done
+
+  for _ in 1 2; do
+    if mkdir "$wdir/lock" 2>/dev/null; then
+      rm -f "$wdir/done"
+      date +%s >"$wdir/started"
+      pid=$(detach "$wdir/out" "$PROG" run --key "$k")
+      echo "$pid" >"$wdir/lock/pid"
+      echo "pr-watch: started a watcher for $r#$pr (pid $pid, log $wdir/log)"
+      return 0
+    fi
+    st=$(status_of "$wdir")
+    case $st in
+      live | starting)
+        echo "pr-watch: already watching $r#$pr (pid $(watcher_pid "$wdir"), log $wdir/log)"
+        return 0
+        ;;
+      *) rm -rf "$wdir/lock" ;; # stale lock: the process is gone
+    esac
+  done
+  die "start: could not take the lock for $r#$pr"
+}
+
+cmd_run() { # internal: the detached watcher for one key
+  local k=""
+  while [ $# -gt 0 ]; do
+    case $1 in --key) k=$2; shift 2 ;; *) shift ;; esac
+  done
+  wdir="$STATE/w/$k"
+  [ -d "$wdir/lock" ] || exit 0
+  echo $$ >"$wdir/lock/pid"
+  repo=$(cat "$wdir/repo"); prs=$(cat "$wdir/pr")
+  owner=${repo%/*}; name=${repo#*/}
+  log="$wdir/log"; fg=0; exit_on_action=0; enqueue_opt=""
+  deploy=${PR_WATCH_DEPLOY:-0}; interval=${PR_WATCH_INTERVAL:-60}
+  deadline=$(($(now) + ${PR_WATCH_MAX_HOURS:-24} * 3600))
+  # shellcheck disable=SC2064 # expand now: the lock path and pid are fixed for this process
+  trap "[ \"\$(cat '$wdir/lock/pid' 2>/dev/null)\" = $$ ] && rm -rf '$wdir/lock'" EXIT
+  trap '[ -f "$wdir/done" ] || printf "STOPPED %s#%s by signal\n" "$repo" "$prs" >"$wdir/done"; exit 0' TERM INT HUP
+  emit "WATCH $repo#$prs (pid $$)"
+  watch_loop
+}
+
+# consume <session>: print the session's undelivered wake events, advance its cursors.
+consume() {
+  local sdir="$STATE/s/$1" lockd wdir k off size
+  [ -d "$sdir" ] || return 0
+  lockd="$sdir/.lock"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do mkdir "$lockd" 2>/dev/null && break; sleep 0.2; done
+  for wdir in "$STATE"/w/*/; do
+    wdir=${wdir%/}
+    grep -qxF "$1" "$wdir/sessions" 2>/dev/null || continue
+    k=$(basename "$wdir")
+    off=$(cat "$sdir/$k" 2>/dev/null || echo 0)
+    size=$(wc -c <"$wdir/log" | tr -d ' ')
+    case $off in '' | *[!0-9]*) off=0 ;; esac
+    [ "$size" -gt "$off" ] || continue
+    tail -c "+$((off + 1))" "$wdir/log" | head -c "$((size - off))" | grep -E "$WAKE_RE" || true
+    echo "$size" >"$sdir/$k"
+  done
+  rmdir "$lockd" 2>/dev/null || true
+}
+
+live_for() { # <session>: exit 0 when a watcher the session subscribes to is still running
+  local wdir st
+  for wdir in "$STATE"/w/*/; do
+    wdir=${wdir%/}
+    grep -qxF "$1" "$wdir/sessions" 2>/dev/null || continue
+    st=$(status_of "$wdir")
+    [ "$st" = live ] || [ "$st" = starting ] && return 0
+  done
+  return 1
+}
+
+need_session() { [ -n "$1" ] || die "$2: --session ID is required"; }
+
+cmd_pending() {
+  local session=""
+  while [ $# -gt 0 ]; do case $1 in --session) session=$2; shift 2 ;; *) shift ;; esac; done
+  need_session "$session" pending
+  consume "$session"
+}
+
+cmd_wait() {
+  local session="" timeout=3600 poll=${PR_WATCH_WAIT_POLL:-5} sdir old start out
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --session) session=$2; shift 2 ;;
+      --timeout) timeout=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  need_session "$session" wait
+  sdir="$STATE/s/$session"
+  [ -d "$sdir" ] || exit 3
+  old=$(cat "$sdir/waiter.pid" 2>/dev/null)
+  [ -n "$old" ] && [ "$old" != $$ ] && alive "$old" && kill "$old" 2>/dev/null
+  echo $$ >"$sdir/waiter.pid"
+  start=$(now)
+  while :; do
+    [ "$(cat "$sdir/waiter.pid" 2>/dev/null)" = $$ ] || exit 4 # replaced by a newer waiter
+    out=$(consume "$session")
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out"
+      exit 0
+    fi
+    live_for "$session" || exit 3
+    [ $(($(now) - start)) -ge "$timeout" ] && exit 4
+    sleep "$poll"
+  done
+}
+
+cmd_list() {
+  local session="" unconfirmed=0 wdir st r n last pid
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --session) session=$2; shift 2 ;;
+      --unconfirmed) unconfirmed=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  for wdir in "$STATE"/w/*/; do
+    wdir=${wdir%/}
+    [ -f "$wdir/repo" ] || continue
+    if [ -n "$session" ]; then grep -qxF "$session" "$wdir/sessions" 2>/dev/null || continue; fi
+    r=$(cat "$wdir/repo"); n=$(cat "$wdir/pr")
+    st=$(status_of "$wdir")
+    case $st in
+      live | starting) pid=$(watcher_pid "$wdir"); st="watching (pid ${pid:-?})" ;;
+      done) [ "$unconfirmed" = 1 ] && grep -q '^MERGED\|^CLOSED' "$wdir/done" && continue; st=$(cut -d' ' -f1 "$wdir/done" | tr '[:upper:]' '[:lower:]') ;;
+      died) st="watcher died, merge unconfirmed" ;;
+    esac
+    last=$(grep -v ' WATCH \| STYLE ' "$wdir/log" 2>/dev/null | tail -n 1 | cut -d' ' -f3-)
+    printf '%s#%s\t%s\t%s\n' "$r" "$n" "$st" "${last:-no events yet}"
+  done
+}
+
+cmd_stop() {
+  local r="" pr="" wdir pid
+  while [ $# -gt 0 ]; do
+    case $1 in -R | --repo) r=$2; shift 2 ;; *) pr=${1#\#}; shift ;; esac
+  done
+  [ -n "$r" ] || r=$(repo_of .) || true
+  [ -n "$r" ] && [ -n "$pr" ] || die "stop: need -R owner/repo and a PR number"
+  wdir="$STATE/w/$(key "$r" "$pr")"
+  pid=$(watcher_pid "$wdir")
+  if alive "$pid"; then
+    printf 'STOPPED %s#%s by pr-watch stop\n' "$r" "$pr" >"$wdir/done"
+    kill "$pid" && echo "pr-watch: stopped the watcher for $r#$pr (pid $pid)"
+  else
+    echo "pr-watch: no live watcher for $r#$pr"
+  fi
+}
+
+cmd_foreground() {
+  repo=""; enqueue_opt=""; deploy=0; exit_on_action=0; interval=${PR_WATCH_INTERVAL:-60}; prs=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -R | --repo) repo=$2; shift 2 ;;
+      --enqueue) enqueue_opt=queue; shift ;;
+      --no-enqueue) enqueue_opt=watch; shift ;;
+      --deploy) deploy=1; shift ;;
+      --exit-on-action) exit_on_action=1; shift ;;
+      --interval) interval=$2; shift 2 ;;
+      -h | --help) usage; exit 0 ;;
+      *)
+        n=${1#\#}
+        case $n in '' | *[!0-9]*) die "not a PR number: $1" ;; esac
+        prs="$prs $n"
+        shift
+        ;;
+    esac
+  done
+  prs=${prs# }
+  [ -n "$prs" ] || { usage >&2; exit 2; }
+  [ -n "$repo" ] || repo=$(repo_of .) || true
+  [ -n "$repo" ] || die "no repo; pass -R owner/repo"
+  owner=${repo%/*}; name=${repo#*/}
+  mkdir -p "$STATE"
+  log="$STATE/${owner}-${name}-$(printf '%s' "$prs" | tr ' ' '-').log"
+  fg=1; wdir=""; deadline=""
+  emit "WATCH $repo PRs $prs log=$log"
+  watch_loop
+}
+
+command -v jq >/dev/null 2>&1 || die "needs jq"
+command -v gh >/dev/null 2>&1 || die "needs gh"
+case ${1:-} in
+  start) shift; cmd_start "$@" ;;
+  run) shift; cmd_run "$@" ;;
+  list) shift; cmd_list "$@" ;;
+  pending) shift; cmd_pending "$@" ;;
+  wait) shift; cmd_wait "$@" ;;
+  stop) shift; cmd_stop "$@" ;;
+  -h | --help | help) usage ;;
+  *) cmd_foreground "$@" ;;
+esac

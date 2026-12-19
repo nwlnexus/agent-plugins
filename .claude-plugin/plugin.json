@@ -1,10 +1,10 @@
 {
   "name": "agent-harness",
   "displayName": "Agent harness",
-  "version": "0.5.0",
-  "description": "Session harness for Claude Code: long-task, batch-in-code and gitnexus-no-churn skills, the claim-verifier agent, the session contract injected at session and subagent start, and the progress-stale, permission-denied-log and detect-changes-reminder hooks.",
+  "version": "0.6.0",
+  "description": "Session harness for Claude Code: long-task, batch-in-code and gitnexus-no-churn skills, the claim-verifier agent, the session contract injected at session and subagent start, the progress-stale, permission-denied-log and detect-changes-reminder hooks, and hook-driven PR watching (pr-watch).",
   "author": { "name": "nwlnexus", "url": "https://github.com/nwlnexus" },
   "repository": "https://github.com/nwlnexus/agent-plugins",
   "license": "MIT",
-  "keywords": ["harness", "long-task", "verification", "session-contract", "batch-in-code"]
+  "keywords": ["harness", "long-task", "verification", "session-contract", "batch-in-code", "pr-watch"]
 }

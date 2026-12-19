@@ -6,6 +6,21 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.6.0
+
+- **PR watching as hooks, not a model step** (#26). New `scripts/pr-watch` (bash 3.2+, `gh`, `jq`): follows a PR
+  through CI, the merge queue and the merge; detects the merge style per repo from the base branch rules (merge
+  queue: enqueue on green; otherwise watch only); uses the session's `gh` auth only. Subcommands `start`, `list`,
+  `pending`, `wait`, `stop` back the hooks; the foreground mode stays for ad-hoc use.
+- New hook `pr-watch-start` (PostToolUse, Bash): `gh pr create`, `gh pr ready`, `gh pr edit … --add-label
+  automerge` and `git push --force*` start or refresh exactly one detached watcher per repo and PR (lock under
+  `$XDG_STATE_HOME/pr-watch`).
+- New hook `pr-watch-wait` (Stop, `asyncRewake`, timeout 24 h): wakes the session, idle or not, when a watched PR
+  fails CI, drops from the queue, closes or merges.
+- New hook `pr-watch-status` (Stop, SessionEnd, UserPromptSubmit, SessionStart): lists PRs whose merge is not
+  confirmed (user-visible, never blocks) and delivers events the waiter missed.
+- `validate-skills.sh` also checks `scripts/pr-watch` and runs `tests/pr-watch.sh`.
+
 ## 0.5.0
 
 - Session contract: three generic rules move in from hand-kept global instructions. **Model selection** (tiers

@@ -1,0 +1,49 @@
+#!/bin/sh
+# Fake `gh` for the pr-watch tests. State lives in $FAKE_GH (a directory):
+#   pr-<n>.json   the GraphQL response for PR <n> (`gh api graphql ... pullRequest(number:<n>)`)
+#   rules.json    the base branch rules (`gh api repos/<repo>/rules/branches/<base>`); `[]` when absent
+#   view.json     the `gh pr view` answer (view-<branch>.json for `gh pr view <branch>`); exit 1 when absent
+#   calls         every invocation is appended here, one line each
+# FAKE_GH_REPO answers `gh repo view`. FAKE_GH_MERGE_MERGES=1 makes `gh pr merge <n>` flip pr-<n>.json to MERGED.
+set -u
+d=${FAKE_GH:?}
+printf '%s\n' "$*" >>"$d/calls"
+jqprog=
+prev=
+for a in "$@"; do
+  [ "$prev" = --jq ] && jqprog=$a
+  prev=$a
+done
+out() { if [ -n "$jqprog" ]; then jq -r "$jqprog"; else cat; fi; }
+case "$1 ${2:-}" in
+  "api graphql")
+    n=$(printf '%s' "$*" | sed -n 's/.*pullRequest(number:\([0-9]*\)).*/\1/p')
+    [ -f "$d/pr-$n.json" ] || exit 1
+    out <"$d/pr-$n.json"
+    ;;
+  "api repos/"*)
+    if [ -f "$d/rules.json" ]; then out <"$d/rules.json"; else echo '[]' | out; fi
+    ;;
+  "pr merge")
+    n=$3
+    if [ "${FAKE_GH_MERGE_MERGES:-0}" = 1 ] && [ -f "$d/pr-$n.json" ]; then
+      jq '.data.repository.pullRequest.state = "MERGED" | .data.repository.pullRequest.mergeCommit = {oid: "feedface00000000"}' \
+        "$d/pr-$n.json" >"$d/pr-$n.tmp" && mv "$d/pr-$n.tmp" "$d/pr-$n.json"
+    fi
+    exit "${FAKE_GH_MERGE_RC:-0}"
+    ;;
+  "pr view")
+    b=
+    case ${3:-} in -* | "") ;; *) b=$3 ;; esac
+    f="$d/view.json"
+    [ -n "$b" ] && f="$d/view-$b.json"
+    [ -f "$f" ] || exit 1
+    out <"$f"
+    ;;
+  "repo view")
+    [ -n "${FAKE_GH_REPO:-}" ] || exit 1
+    echo "$FAKE_GH_REPO"
+    ;;
+  "run list") echo '[]' ;;
+  *) exit 1 ;;
+esac
