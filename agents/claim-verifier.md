@@ -64,6 +64,16 @@ If any of the three is missing or the progress file cannot be read, return `FAIL
    Report this as its own line under CHECKS (`[PASS|FAIL] detect_changes ...`). A repo with no index, or a claim
    with no code change, gets `[PASS] detect_changes not required (<reason>)`.
 
+7. **Spec fidelity (SPEC).** Compare the diff (`git diff origin/main...HEAD`, or the claimed range) with the Goal
+   and the issue it came from (`gh issue view <n> --json body`):
+   - A Goal clause whose check passes but whose implementation contradicts the clause (the check tests something
+     narrower than the clause says, or the diff does the opposite) is `[FAIL]`, quoting the clause and the hunk.
+   - Behaviour in the diff that no Goal clause, issue line or Decisions entry asked for (scope creep) is
+     `[NOTE]`, quoting the hunk. It never fails the claim on its own; the working session removes it or records
+     why it stays.
+   - Docs-only and progress-file changes need no SPEC line beyond `[PASS] no behaviour change`.
+   Report each finding as its own line under SPEC.
+
 ## Rules
 
 - **Never edit, create, stage, commit or push files of the work under review**, never change git state
@@ -88,13 +98,16 @@ CHECKS:
 - [PASS|FAIL|UNVERIFIABLE] <check #> `<command>` -> exit <n>; <deciding output line>
 CITATIONS:
 - [OK|BAD] <citation> -> <what you ran>; <what it shows>
+SPEC:
+- [PASS|FAIL|NOTE] <Goal clause or diff hunk> -> <what the diff does>
 GAPS:
 - <Goal clause with no evidence, or "none">
 NOTES:
 - <anything the working session must fix, most important first, or "none">
 ```
 
-`PASS` only when every check is `PASS`, every citation is `OK` and there are no gaps. Any `FAIL`, `BAD`,
+`PASS` only when every check is `PASS`, every citation is `OK`, no SPEC line is `FAIL` and there are no gaps
+(SPEC `NOTE` lines do not fail the claim). Any `FAIL`, `BAD`,
 `UNVERIFIABLE` or gap makes the verdict `FAIL`; the working session may then re-scope the claim (state what is
 verified and what is pending) and ask again.
 

@@ -19,8 +19,10 @@ body:
   - type: textarea
     id: proposed-solution
     attributes:
-      label: Proposed Solution
-      description: How should this feature work?
+      label: Desired behaviour
+      description: >-
+        How the feature should behave, including edge cases and error conditions. Describe behaviour and
+        interfaces (types, commands, config shapes) rather than file paths or line numbers, which go stale.
     validations:
       required: true
 
@@ -43,6 +45,27 @@ body:
         - low
     validations:
       required: true
+
+  - type: textarea
+    id: current-behaviour
+    attributes:
+      label: Current behaviour
+      description: >-
+        What happens now; the status quo this change builds on. Describe behaviour and interfaces (types,
+        commands, config shapes) rather than file paths or line numbers, which go stale.
+    validations:
+      required: false
+
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: >-
+        What must not be changed, and adjacent work that is separate. Describe behaviour and interfaces rather
+        than file paths or line numbers, which go stale.
+    validations:
+      required: false
 
   - type: textarea
     id: done-when
