@@ -40,7 +40,7 @@ hooks by hand on a host that has the plugin: they would run twice.
 
 | Agent | Model / effort | Use it when |
 | --- | --- | --- |
-| [`claim-verifier`](agents/claim-verifier.md) | sonnet / medium, `memory: project` | Before reporting a claim as done, readying a PR or merging. Re-runs every Done-when check from the progress file, confirms every cited URL, issue, `file:line` and commit, returns PASS or FAIL with evidence. Read-only. |
+| [`claim-verifier`](agents/claim-verifier.md) | sonnet / medium, `memory: project` | Before reporting a claim as done, readying a PR or merging. Re-runs every Done-when check from the progress file, confirms every cited URL, issue, `file:line` and commit, checks the diff against the Goal (SPEC: a contradicted clause fails, unrequested behaviour is a note), returns PASS or FAIL with evidence. Read-only. |
 
 ## Fragments and templates
 
