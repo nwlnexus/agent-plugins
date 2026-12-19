@@ -2,7 +2,7 @@
 
 - **Issue:** `https://github.com/nwlnexus/agent-plugins/issues/28`
 - **Branch / worktree:** `feat/28-harness-hardening` in `.worktrees/28-harness-hardening`
-- **Session:** `personal-agent-plugins-28` on ai-agent-host; registry id `e11e9415-4934-4b45-8712-df4b9475f5aa`
+- **Session:** `personal-agent-plugins-28`; registered in the memory service
 - **Started:** 2026-12-19 · **Turn cap:** 60
 - **Draft PR:** `https://github.com/nwlnexus/agent-plugins/pull/29`
 
@@ -19,7 +19,7 @@
 | 1 | `sh scripts/validate-skills.sh` | exit 0; `ok:` for diagnose, retro, writing-for-agents, grilling | PASS: `ok: skill diagnose|grilling|retro|writing-for-agents`, exit 0 | 3470750 |
 | 2 | `claude plugin validate . --strict` | exit 0 | PASS: `✔ Validation passed` | 3470750 |
 | 3 | `grep -c 'SPEC' agents/claim-verifier.md` | >= 2 | PASS: 6 | 3470750 |
-| 4 | `grep -cE 'Merge danger\|expand-contract' skills/long-task/SKILL.md` | >= 2 | PASS: 2 | 3470750 |
+| 4 | `grep -cE` for `Merge danger` or `expand-contract` in `skills/long-task/SKILL.md` | >= 2 | PASS: 2 | 3470750 |
 | 5 | `grep -c 'phase boundary' fragments/session-contract.md` | >= 1 | PASS: 2 | 3470750 |
 | 6 | `wc -c < fragments/session-contract.md` | <= 5619 | PASS: 4951 | 3470750 |
 | 7 | `grep -l 'Desired behaviour' .github/ISSUE_TEMPLATE/*.yml` | task.yml, feature_request.yml | PASS: feature_request.yml task.yml | 3470750 |
@@ -50,6 +50,7 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 | 21:10 | `python3 yaml.safe_load` over all issue templates (repo + local source) | 0 | `YAML OK` | 3adf6a4 |
 | 21:40 | `sh tests/session-contract.sh` | 0 | `15 passed, 0 failed` | 3470750 |
 | 21:40 | `npx markdownlint-cli2 '**/*.md'` | 1 then fixed | `MD034/no-bare-urls` in the progress file; fixed | 3470750 |
+| 21:55 | claim-verifier (sonnet) | FAIL | markdownlint MD056 on Done-when row 4 (escaped pipe); internal host name and registry id in this file | 6d7ecc7 |
 
 ## Decisions
 
