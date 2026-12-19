@@ -117,6 +117,12 @@ bulk or tests to a clear spec; haiku for lookups and lint; fable only where the 
 
 Agent teams only where the repo has opted in and the session is the interactive tmux substrate.
 
+**Slicing.** Plan steps as vertical slices: each is a narrow but complete path that can be checked on its own.
+Do any prefactoring first, as its own step. A wide mechanical change whose blast radius spans the codebase (a
+rename, retyping a shared symbol) goes as **expand-contract**: add the new form beside the old, migrate callers
+in batches that are each green on their own, then remove the old form once no caller remains. PRs that change the
+same shared golden, snapshot or corpus files merge one after another, never in parallel.
+
 **Blast radius.** When the repo has a [GitNexus](https://github.com/abhigyanpatwari/GitNexus) index (a `.gitnexus/`
 directory in the work tree or the main checkout, or the gitnexus MCP `list_repos` lists the repo), the Plan carries
 a **Blast radius** section above the table. Build it with `impact` (`direction: "upstream"`, `maxDepth` 2 or more)
@@ -168,7 +174,11 @@ Let the repo's hooks run on push (never `--no-verify`). Wait for CI on the draft
 1. Verifier `PASS` on the full Done-when with the progress file present.
 2. Final commit: `git rm docs/progress/<file>` (or move it to the archive path if the issue says so).
 3. PR body: replace the draft text with the file's summary: Goal, each Done-when check with its result, the
-   decisions, what remains pending, and the verifier verdict with its commit.
+   decisions, what remains pending, and the verifier verdict with its commit. Add a **Merge danger** block:
+   `Door:` one-way (hard to reverse: data migrations, deletes, published releases, external state) or two-way (a
+   revert undoes it); `Blast radius:` in a few words (from the Blast radius section when there is one); and
+   before/after evidence (a failing then passing check, or output before and after). It is information for the
+   reader, not a gate: it never blocks or delays merge.
 4. `gh pr ready`, wait for CI, call the verifier again (it reads the file with `git show <sha>:<path>` from the
    commit before removal), then merge when the repo allows it.
 5. After merge: pull `main` in the main checkout, deploy and verify production when the issue requires it, and
