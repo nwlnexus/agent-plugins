@@ -4,7 +4,7 @@
 - **Branch / worktree:** `feat/28-harness-hardening` in `.worktrees/28-harness-hardening`
 - **Session:** `personal-agent-plugins-28` on ai-agent-host; registry id `e11e9415-4934-4b45-8712-df4b9475f5aa`
 - **Started:** 2026-12-19 · **Turn cap:** 60
-- **Draft PR:** not yet
+- **Draft PR:** https://github.com/nwlnexus/agent-plugins/pull/29
 
 ## Goal
 
@@ -35,10 +35,10 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 
 | # | Step | Model | Tier | State |
 | --- | --- | --- | --- | --- |
-| 1 | A1-A4 skills: diagnose, retro, writing-for-agents, grilling | opus | main | todo |
-| 2 | B1 claim-verifier SPEC section | opus | main | todo |
-| 3 | B2 + B3 long-task edits; B6 templates (here, olympus-memory, ~/projects/.github source) | sonnet | subagent | todo |
-| 4 | B4 + B5 contract prune with phase-boundary rule (draft), and suite-rules dedupe | fable | subagent (draft only) | todo |
+| 1 | A1-A4 skills: diagnose, retro, writing-for-agents, grilling | opus | main | done |
+| 2 | B1 claim-verifier SPEC section | opus | main | done |
+| 3 | B2 + B3 long-task edits; B6 templates (here, ~/projects/.github source; olympus-memory in its own PR) | sonnet | subagent | done |
+| 4 | B4 + B5 contract prune with phase-boundary rule (draft), and suite-rules dedupe | fable | subagent (draft only) | doing |
 | 5 | Apply B5 draft; README rows, plugin.json version + description, CHANGELOG | opus | main | todo |
 | 6 | Validate, claim-verifier, PR, automerge, tag | opus / sonnet verifier | main | todo |
 
@@ -46,6 +46,8 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 
 | When | Command | Exit | Key output line | Commit |
 | --- | --- | --- | --- | --- |
+| 21:10 | `sh scripts/validate-skills.sh` | 0 | `ok: skill diagnose` / `ok: skill grilling` / `ok: skill retro` / `ok: skill writing-for-agents` | 3adf6a4 |
+| 21:10 | `python3 yaml.safe_load` over all issue templates (repo + local source) | 0 | `YAML OK` | 3adf6a4 |
 
 ## Decisions
 
@@ -53,10 +55,13 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 - 2026-12-19: one issue and one PR for all agent-plugins changes; suite-rules (B5) and templates (B6) in olympus-memory get their own PR; `~/projects/.github` is a local folder, not a repo, so it is edited in place. Why: keep the plugin release atomic.
 - 2026-12-19: open PR #27 (#26) also bumps `plugin.json` / CHANGELOG / README; whichever lands second rebases and takes the next version.
 
+- 2026-12-19: feature_request.yml: the existing Proposed Solution field was relabelled Desired behaviour (id kept) instead of adding a second field. Why: one meaning, one place.
+- 2026-12-19: B2/B3 done by the sonnet subagent as planned; skills and B1 written in the main session (opus).
+
 ## Blocked-on
 
 - none
 
 ## Next
 
-1. Write the four skills (step 1).
+1. Apply the fable B4/B5 draft from the scratchpad (b5/), check bytes <= 5619, then bump version, CHANGELOG, plugin.json description.
