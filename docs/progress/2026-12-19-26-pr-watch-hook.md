@@ -4,7 +4,7 @@
 - **Branch / worktree:** `feat/26-pr-watch-hook` in `.worktrees/26-pr-watch-hook`
 - **Session:** `personal-agent-plugins-26` (subagent); registry id `9109a43d-1f94-4179-bf6e-a3d25ae343b9`
 - **Started:** 2026-12-19 · **Turn cap:** 120
-- **Draft PR:** not yet
+- **Draft PR:** https://github.com/nwlnexus/agent-plugins/pull/27
 
 ## Goal
 
@@ -22,14 +22,15 @@ exactly one watcher (Evidence log). Progress file current until removal. Or stop
 
 | # | Check (command) | Expected result | Last result | Commit |
 | --- | --- | --- | --- | --- |
-| 1 | `sh scripts/validate-skills.sh` | exit 0 | not run | |
-| 2 | `claude plugin validate . --strict` | exit 0 | not run | |
-| 3 | `sh tests/pr-watch.sh` | `0 failed` | not run | |
-| 4 | `sh tests/pr-watch-start.sh` | `0 failed` | not run | |
-| 5 | `sh tests/pr-watch-wait.sh` | `0 failed` | not run | |
-| 6 | `sh tests/pr-watch-status.sh` | `0 failed` | not run | |
-| 7 | real PR: feed a PostToolUse payload twice, count live watchers | exactly one | not run | |
-| 8 | `jq -r .version .claude-plugin/plugin.json`; CHANGELOG/README rows | 0.6.0, entries present | not run | |
+| 1 | `sh scripts/validate-skills.sh` | exit 0 | PASS | 4dbd78a |
+| 2 | `claude plugin validate . --strict` | exit 0 | PASS | 4dbd78a |
+| 3 | `sh tests/pr-watch.sh` | `0 failed` | PASS (44) | 4dbd78a |
+| 4 | `sh tests/pr-watch-start.sh` | `0 failed` | PASS (26) | 4dbd78a |
+| 5 | `sh tests/pr-watch-wait.sh` | `0 failed` | PASS (17) | 4dbd78a |
+| 6 | `sh tests/pr-watch-status.sh` | `0 failed` | PASS (21) | 4dbd78a |
+| 7 | real PR: feed PostToolUse payloads repeatedly, count live watchers | exactly one | PASS (Evidence 15:39) | 4dbd78a |
+| 8 | `jq -r .version .claude-plugin/plugin.json`; CHANGELOG/README rows | 0.6.0, entries present | PASS | 4dbd78a |
+| 9 | wake of an idle session by a watcher event | session wakes, no model polling | PASS (Evidence 15:41, live session) | 4dbd78a |
 
 ## Spike: can a hook-started process wake an idle session?
 
@@ -62,16 +63,25 @@ Blast radius: no index (shell plugin repo; no `.gitnexus/`).
 | # | Step | Model | Tier | State |
 | --- | --- | --- | --- | --- |
 | 1 | Spike (docs), record here and on the issue | opus | main | done |
-| 2 | `scripts/pr-watch` (bash 3.2-safe, gh auth only, merge-style detection, start/list/wait/pending/stop) | opus | main | todo |
-| 3 | Hooks `pr-watch-start` (PostToolUse), `pr-watch-wait` (Stop, asyncRewake), `pr-watch-status` (Stop, SessionEnd, UserPromptSubmit, SessionStart) | opus | main | todo |
-| 4 | Tests in `tests/` with a fake `gh`; validate-skills covers `scripts/pr-watch` | opus | main | todo |
-| 5 | README, CHANGELOG, version 0.6.0 | opus | main | todo |
-| 6 | Real check on this PR; claim-verifier; ready; automerge | opus / sonnet (verifier) | main / subagent | todo |
+| 2 | `scripts/pr-watch` (bash 3.2-safe, gh auth only, merge-style detection, start/list/wait/pending/stop) | opus | main | done |
+| 3 | Hooks `pr-watch-start` (PostToolUse), `pr-watch-wait` (Stop, asyncRewake), `pr-watch-status` (Stop, SessionEnd, UserPromptSubmit, SessionStart) | opus | main | done |
+| 4 | Tests in `tests/` with a fake `gh`; validate-skills covers `scripts/pr-watch` | opus | main | done |
+| 5 | README, CHANGELOG, version 0.6.0 | opus | main | done |
+| 6 | Real check on this PR; claim-verifier; ready; automerge | opus / sonnet (verifier) | main / subagent | doing |
 
 ## Evidence log
 
 | When | Command | Exit | Key output line | Commit |
 | --- | --- | --- | --- | --- |
+| 15:20 | `sh tests/pr-watch.sh` | 0 | `44 passed, 0 failed` | 4dbd78a |
+| 15:20 | `sh tests/pr-watch-start.sh` | 0 | `26 passed, 0 failed` (incl. `e2e: six triggers, exactly one watcher process (1)`) | 4dbd78a |
+| 15:20 | `sh tests/pr-watch-wait.sh` | 0 | `17 passed, 0 failed` | 4dbd78a |
+| 15:20 | `sh tests/pr-watch-status.sh` | 0 | `21 passed, 0 failed` | 4dbd78a |
+| 15:25 | `sh scripts/validate-skills.sh` | 0 | `ok: hook pr-watch-start` ... `ok: scripts/pr-watch` | 4dbd78a |
+| 15:25 | `claude plugin validate . --strict` | 0 | `✔ Validation passed` | 4dbd78a |
+| 15:39 | real PR: `hooks/pr-watch-start.sh` fed 4 PostToolUse payloads for #27 (create x2, `git push --force-with-lease`, `gh pr edit 27 --add-label automerge`), real gh | 0 | hook 0.02s each; hook.log: 1x `started a watcher for nwlnexus/agent-plugins#27 (pid 1538185`, 3x `already watching`; process groups for `pr-watch run --key nwlnexus_agent-plugins_27`: `1`; log `STYLE nwlnexus/agent-plugins#27 no merge queue on main: watch only` | 4dbd78a |
+| 15:41 | live wake test: `claude --plugin-dir <worktree>` in a throwaway tmux socket; model ran `pr-watch start --session $CLAUDE_CODE_SESSION_ID ...`, turn ended (Stop systemMessage shown: `pr-watch: not merged yet: nwlnexus/agent-plugins#27 (watching ...)`), session idle; appended a CI-FAIL line to the watcher log | 0 | idle session woke by itself: `● Stop hook feedback` / `● WOKE 2026-12-19 15:42:06 CI-FAIL nwlnexus/agent-plugins#27 at deadbeef: synthetic-wake-test`; waiter re-armed (new pid 1541981) | 4dbd78a |
+| 15:43 | same session `/exit` | 0 | `SessionEnd hook [command hook 2] failed: pr-watch: not merged yet: nwlnexus/agent-plugins#27 (watching ...)`; no `pr-watch wait` process left after exit | 4dbd78a |
 
 ## Decisions
 
@@ -85,6 +95,10 @@ Blast radius: no index (shell plugin repo; no `.gitnexus/`).
 
 - none
 
+Notes for the PR body: SessionEnd output is labelled "failed" by Claude Code because exit 2 is the only way
+SessionEnd stderr reaches the user; cosmetic.
+
 ## Next
 
-1. Write `scripts/pr-watch`.
+1. CI green on #27, claim-verifier, remove this file, PR body, ready, label automerge; watcher 1538185 (scratch
+   state dir) should record MERGED.
