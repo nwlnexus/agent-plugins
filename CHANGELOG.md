@@ -6,6 +6,12 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.7.1
+
+- `long-task`: progress files no longer name the host or the memory registry id (task branches are public in public
+  repos). The template's Session line reads `registered: <yes | no: ...>`; step 10 finds the registration again
+  with `list_recent` by session name.
+
 ## 0.7.0
 
 - New skill `diagnose` (model-invoked): debugging that starts from one red check that fails on the exact bug, then

@@ -9,7 +9,7 @@ Keep it short and factual. No secrets or token values.
 
 - **Issue:** `https://github.com/<owner>/<repo>/issues/<issue>`
 - **Branch / worktree:** `<type>/<issue>-<slug>` in `<worktree path>`
-- **Session:** `<account>-<repo>-<issue>` on `<host>`; registry id `<memory fact id | none: memory MCP absent>`
+- **Session:** `<account>-<repo>-<issue>`; registered: <yes | no: memory MCP absent>
 - **Started:** <yyyy-mm-dd hh:mm tz> · **Turn cap:** <N>
 - **Draft PR:** <url | not yet>
 
