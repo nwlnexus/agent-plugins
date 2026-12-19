@@ -4,7 +4,7 @@
 - **Branch / worktree:** `feat/28-harness-hardening` in `.worktrees/28-harness-hardening`
 - **Session:** `personal-agent-plugins-28` on ai-agent-host; registry id `e11e9415-4934-4b45-8712-df4b9475f5aa`
 - **Started:** 2026-12-19 · **Turn cap:** 60
-- **Draft PR:** https://github.com/nwlnexus/agent-plugins/pull/29
+- **Draft PR:** `https://github.com/nwlnexus/agent-plugins/pull/29`
 
 ## Goal
 
@@ -16,13 +16,13 @@
 
 | # | Check (command) | Expected result | Last result | Commit |
 | --- | --- | --- | --- | --- |
-| 1 | `sh scripts/validate-skills.sh` | exit 0; `ok:` for diagnose, retro, writing-for-agents, grilling | not run | |
-| 2 | `claude plugin validate . --strict` | exit 0 | not run | |
-| 3 | `grep -c 'SPEC' agents/claim-verifier.md` | >= 2 | not run | |
-| 4 | `grep -cE 'Merge danger\|expand-contract' skills/long-task/SKILL.md` | >= 2 | not run | |
-| 5 | `grep -c 'phase boundary' fragments/session-contract.md` | >= 1 | not run | |
-| 6 | `wc -c < fragments/session-contract.md` | <= 5619 | not run | |
-| 7 | `grep -l 'Desired behaviour' .github/ISSUE_TEMPLATE/*.yml` | task.yml, feature_request.yml | not run | |
+| 1 | `sh scripts/validate-skills.sh` | exit 0; `ok:` for diagnose, retro, writing-for-agents, grilling | PASS: `ok: skill diagnose|grilling|retro|writing-for-agents`, exit 0 | 3470750 |
+| 2 | `claude plugin validate . --strict` | exit 0 | PASS: `✔ Validation passed` | 3470750 |
+| 3 | `grep -c 'SPEC' agents/claim-verifier.md` | >= 2 | PASS: 6 | 3470750 |
+| 4 | `grep -cE 'Merge danger\|expand-contract' skills/long-task/SKILL.md` | >= 2 | PASS: 2 | 3470750 |
+| 5 | `grep -c 'phase boundary' fragments/session-contract.md` | >= 1 | PASS: 2 | 3470750 |
+| 6 | `wc -c < fragments/session-contract.md` | <= 5619 | PASS: 4951 | 3470750 |
+| 7 | `grep -l 'Desired behaviour' .github/ISSUE_TEMPLATE/*.yml` | task.yml, feature_request.yml | PASS: feature_request.yml task.yml | 3470750 |
 | 8 | `git ls-remote --tags origin 'agent-harness--v*'` | includes new version | not run | |
 
 ## Plan
@@ -38,8 +38,8 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 | 1 | A1-A4 skills: diagnose, retro, writing-for-agents, grilling | opus | main | done |
 | 2 | B1 claim-verifier SPEC section | opus | main | done |
 | 3 | B2 + B3 long-task edits; B6 templates (here, ~/projects/.github source; olympus-memory in its own PR) | sonnet | subagent | done |
-| 4 | B4 + B5 contract prune with phase-boundary rule (draft), and suite-rules dedupe | fable | subagent (draft only) | doing |
-| 5 | Apply B5 draft; README rows, plugin.json version + description, CHANGELOG | opus | main | todo |
+| 4 | B4 + B5 contract prune with phase-boundary rule (draft), and suite-rules dedupe | fable | subagent (draft only) | done |
+| 5 | Apply B5 draft; README rows, plugin.json version + description, CHANGELOG | opus | main | done |
 | 6 | Validate, claim-verifier, PR, automerge, tag | opus / sonnet verifier | main | todo |
 
 ## Evidence log
@@ -48,6 +48,8 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 | --- | --- | --- | --- | --- |
 | 21:10 | `sh scripts/validate-skills.sh` | 0 | `ok: skill diagnose` / `ok: skill grilling` / `ok: skill retro` / `ok: skill writing-for-agents` | 3adf6a4 |
 | 21:10 | `python3 yaml.safe_load` over all issue templates (repo + local source) | 0 | `YAML OK` | 3adf6a4 |
+| 21:40 | `sh tests/session-contract.sh` | 0 | `15 passed, 0 failed` | 3470750 |
+| 21:40 | `npx markdownlint-cli2 '**/*.md'` | 1 then fixed | `MD034/no-bare-urls` in the progress file; fixed | 3470750 |
 
 ## Decisions
 
@@ -58,10 +60,14 @@ Blast radius: no index (no `.gitnexus/` in the worktree or main checkout; Markdo
 - 2026-12-19: feature_request.yml: the existing Proposed Solution field was relabelled Desired behaviour (id kept) instead of adding a second field. Why: one meaning, one place.
 - 2026-12-19: B2/B3 done by the sonnet subagent as planned; skills and B1 written in the main session (opus).
 
+- 2026-12-19: fable draft applied with two changes: the `/goal` sentence stays in the contract (headless and post-compaction sessions may not have the skill loaded), and the phase boundary rule says to suggest `/clear`, `/fork`, `/compact` to the owner (Claude cannot run them). Why: drafter flagged both.
+- 2026-12-19: subagents get `fragments/subagent-contract.md` (1,573 bytes) instead of the full contract; the hook falls back to the session contract if it is missing; a test checks each subagent rule is in the session contract. Why: B5 "shorter or justified"; the full text could make a subagent start its own long task, and the claim-verifier received "call the claim-verifier".
+- 2026-12-19: suite-rules dedupe (contract duplicates removed, owner-only lines merged) goes to olympus-memory in its own PR with the B6 template copies.
+
 ## Blocked-on
 
 - none
 
 ## Next
 
-1. Apply the fable B4/B5 draft from the scratchpad (b5/), check bytes <= 5619, then bump version, CHANGELOG, plugin.json description.
+1. olympus-memory PR (suite-rules + templates); then claim-verifier on #28, remove progress file, PR ready + automerge, tag after merge.
