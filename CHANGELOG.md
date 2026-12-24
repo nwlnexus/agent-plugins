@@ -6,6 +6,13 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.7.2
+
+- `gitnexus-no-churn`: the refresh script also rebuilds the index when functions are paired with the ids of other
+  symbols, which the blank-row check does not see and which makes `impact` answer for the wrong symbol. It counts
+  again after the rebuild and says so in the log when the index is still damaged. Repos that copied
+  `gitnexus-refresh.sh` need the new copy.
+
 ## 0.7.1
 
 - `long-task`: progress files no longer name the host or the memory registry id (task branches are public in public

@@ -187,6 +187,18 @@ for hook in "$ROOT"/hooks/*.sh; do
   ok "hook $name"
 done
 
+# --- skills/gitnexus-no-churn/scripts/gitnexus-refresh.sh (copied into other repos) ------------------------------
+start=$errors
+refresh="$ROOT/skills/gitnexus-no-churn/scripts/gitnexus-refresh.sh"
+if [ -f "$refresh" ]; then
+  sh -n "$refresh" || err "gitnexus-refresh.sh: syntax error"
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck "$refresh" "$ROOT/tests/gitnexus-refresh.sh" || err "gitnexus-refresh.sh: shellcheck failed"
+  fi
+  sh "$ROOT/tests/gitnexus-refresh.sh" >/dev/null || err "gitnexus-refresh.sh: tests/gitnexus-refresh.sh failed (run it to see which check)"
+  ok "gitnexus-refresh.sh"
+fi
+
 # --- scripts/pr-watch (the CLI the pr-watch-* hooks drive) ------------------------------------------------------
 start=$errors
 prw="$ROOT/scripts/pr-watch"
