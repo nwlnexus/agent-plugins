@@ -28,7 +28,7 @@ Decide: **hook manager** (husky → lefthook → pre-commit → plain), **where 
 
 ## Step 1 — install the refresh script
 
-Copy `scripts/gitnexus-refresh.sh` from this skill directory to the repo's scripts location (e.g. `scripts/git-hooks/gitnexus-refresh.sh`), `chmod 755`. It is repo-agnostic: resolves the git root, exits silently if gitnexus is missing or the clone isn't indexed, skips when the index already matches HEAD, otherwise runs `gitnexus analyze --index-only` detached (log in `.gitnexus/refresh.log`). After the refresh it counts blank File/Function rows and rebuilds with `--force` if any appear: gitnexus 1.6.12's LadybugDB 0.18.3 can blank rows on an incremental write while exiting 0 (upstream GitNexus#3818). Don't fork it per repo unless the repo's conventions demand (e.g. a different scripts dir).
+Copy `scripts/gitnexus-refresh.sh` from this skill directory to the repo's scripts location (e.g. `scripts/git-hooks/gitnexus-refresh.sh`), `chmod 755`. It is repo-agnostic: resolves the git root, exits silently if gitnexus is missing or the clone isn't indexed, skips when the index already matches HEAD, otherwise runs `gitnexus analyze --index-only` detached (log in `.gitnexus/refresh.log`). After the refresh it counts blank File/Function rows and functions whose id does not contain their name, and rebuilds with `--force` if any appear: gitnexus 1.6.12's LadybugDB 0.18.3 can blank rows, or pair names with other symbols' ids, on an incremental write while exiting 0 (upstream GitNexus#3818). Don't fork it per repo unless the repo's conventions demand (e.g. a different scripts dir).
 
 ## Step 2 — wire post-commit, post-merge, post-checkout, post-rewrite
 
