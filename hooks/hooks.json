@@ -56,6 +56,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/sudo-guard.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/detect-changes-reminder.sh",
             "timeout": 5
           }
@@ -103,6 +108,11 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/pr-watch-status.sh SessionEnd",
+            "timeout": 1
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/sandbox-vm-end.sh",
             "timeout": 1
           }
         ]

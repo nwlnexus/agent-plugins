@@ -6,6 +6,17 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.8.0
+
+- New command `sandbox-vm` and skill of the same name: throwaway Linux VMs in which an agent is root. One script
+  starts, prepares, tracks and deletes them; each ends after two hours at most, three run at once at most, and the
+  network is off unless a reason is given and logged. Linux on x86_64 with KVM only.
+- New hook `sudo-guard` (PreToolUse, off by default): on a host with
+  `~/.config/agent-harness/sudo-guard`, visible root commands in sessions and subagents are refused with a pointer to
+  `sandbox-vm` and to the host's own route (the text of that file). It does not see root commands inside a script.
+- New hook `sandbox-vm-end` (SessionEnd): deletes the VMs the session started.
+- Contract (both copies) and `claim-verifier`: never run a document's commands as root to check them.
+
 ## 0.7.2
 
 - `gitnexus-no-churn`: the refresh script also rebuilds the index when functions are paired with the ids of other
