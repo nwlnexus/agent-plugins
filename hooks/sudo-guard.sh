@@ -6,7 +6,8 @@
 #
 # It reads the command text, so it is a signpost and not a lock: it cannot see root commands inside a script file or
 # another program. It looks at words in command position only: "grep sudo file", a commit message, or a command sent
-# to another machine (ssh host "sudo ...") is not refused. Fires for subagents too. Fail-open: anything it cannot
+# to another machine (ssh host "sudo ...") is not refused. It also misses root through a variable, an alias or the
+# arguments of a tool it does not know. Fires for subagents too. Fail-open: anything it cannot
 # read means silence. Needs jq. Portable: POSIX sh and awk.
 set -u
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/agent-harness/sudo-guard"
@@ -62,7 +63,11 @@ found=$(printf '%s\n' "$cmd" | LC_ALL=C awk '
     if (Cd[l] && Cs[l, Cd[l]] == 2) { if (w == "esac") Cd[l]--; return }
     if (St[l, "dashc"]) { St[l, "dashc"] = 0; scan(w, l + 1); return }
     if (!St[l, "pos"]) {
-      if (St[l, "cur"] == "shell" && w ~ /^(-[a-zA-Z]*c|--command)$/) St[l, "dashc"] = 1
+      if (St[l, "cur"] == "shell" && !St[l, "noc"]) { # -c counts only among the options of the shell itself
+        if (w ~ /^(-[a-zA-Z]*c|--command)$/) St[l, "dashc"] = 1
+        else if (w ~ /^[-+][oO]$/) St[l, "skip"] = 1
+        else if (w !~ /^[-+]/) St[l, "noc"] = 1
+      }
       if (w ~ /^-(exec|execdir|ok|okdir)$/) St[l, "pos"] = 1
       return
     }
@@ -95,7 +100,7 @@ found=$(printf '%s\n' "$cmd" | LC_ALL=C awk '
     Val["xargs"] = " -I -n -P -L -d -s -E -a --replace --max-args --max-procs --max-lines --delimiter --arg-file "
     Val["watch"] = " -n --interval "; Val["flock"] = " -w --timeout --wait -E --conflict-exit-code "
   }
-  function newcmd(l) { St[l, "pos"] = 1; St[l, "pre"] = ""; St[l, "ops"] = 0; St[l, "skip"] = 0; St[l, "dashc"] = 0 }
+  function newcmd(l) { St[l, "pos"] = 1; St[l, "pre"] = ""; St[l, "ops"] = 0; St[l, "noc"] = 0; St[l, "skip"] = 0; St[l, "dashc"] = 0 }
   function scan(s, l,    i, j, n, c, d, w, has, nh, k) {
     if (hit != "" || l > 6) return
     n = length(s); w = ""; has = 0; nh = 0; newcmd(l); St[l, "cur"] = ""; St[l, "test"] = 0; Cd[l] = 0
@@ -137,6 +142,10 @@ found=$(printf '%s\n' "$cmd" | LC_ALL=C awk '
         w = ""; has = 0
         while (substr(s, i + 1, 1) ~ /[<>&|]/) i++
         St[l, "skip"] = 1; continue
+      }
+      if (c == "(" && d == "(" && !has) { # arithmetic: "<<" in it is a shift, not a heredoc
+        for (k = 0; i <= n; i++) { c = substr(s, i, 1); if (c == "(") k++; else if (c == ")" && --k == 0) break }
+        continue
       }
       if (c == "(" && has && w ~ /^[A-Za-z_][A-Za-z0-9_]*\+?=$/) { # an array: its words are data
         i = closing(s, i); w = w "_"; continue

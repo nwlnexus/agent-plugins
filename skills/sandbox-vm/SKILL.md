@@ -44,4 +44,4 @@ Stop it as soon as you are done. Leftovers end with the session, or after two ho
 - The first use on a host builds the base image, which downloads about 800 MB.
 - A pass in the VM shows that the script works on a clean Ubuntu, not that it is right for a particular host.
 
-Needs Linux on x86_64 with KVM. Elsewhere it says so and stops: use another disposable machine, or ask the owner.
+Needs Linux on x86_64 with KVM, qemu 10.1 or later and passt. Elsewhere it says so and stops: use another disposable machine, or ask the owner.

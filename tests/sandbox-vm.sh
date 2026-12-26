@@ -50,7 +50,7 @@ check "host machine-id untouched" test "$(cat /etc/machine-id)" = "$host_id"
 check "run: VM directory is gone" test -n "$id" -a ! -e "$runs/$id"
 
 # A VM with a short life whose session is gone, and one with network that belongs to this session, side by side.
-(CLAUDE_CODE_SESSION_ID=gone SANDBOX_VM_TTL=60 "$vm" start >"$tmp/short" 2>/dev/null) &
+(CLAUDE_CODE_SESSION_ID=gone SANDBOX_VM_TTL=75 "$vm" start >"$tmp/short" 2>/dev/null) &
 "$vm" start --net "test of --net" >"$tmp/net" 2>/dev/null
 wait
 short=$(cat "$tmp/short"); net=$(cat "$tmp/net")
@@ -75,6 +75,17 @@ check "sweep runs" "$vm" sweep
 check "sweep removes a leftover" test ! -e "$runs/00000000"
 check "sweep keeps a running VM" test -d "$runs/$net"
 echo "{\"session_id\":\"$CLAUDE_CODE_SESSION_ID\"}" | sh "$here/../hooks/sandbox-vm-end.sh"
+printf 'cat; sleep 50\n' >"$tmp/long.sh"
+echo piped | CLAUDE_CODE_SESSION_ID=longrun "$vm" run "$tmp/long.sh" >"$tmp/longout" 2>/dev/null &
+i=0
+while ! grep -q piped "$tmp/longout" && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+check "run passes standard input on" grep -q piped "$tmp/longout"
+long=$(basename "$(dirname "$(grep -l '"longrun"' "$runs"/*/meta.json | head -n 1)")")
+pkill -TERM -f "sandbox-vm run $tmp/long.sh"
+t0=$(date +%s)
+i=0
+while [ -e "$runs/$long" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
+check "a stopped run deletes its VM at once" test $(($(date +%s) - t0)) -lt 15 -a ! -e "$runs/$long"
 CLAUDE_CODE_SESSION_ID=interrupted "$vm" start >"$tmp/int" 2>&1 &
 pid=$!
 sleep 3

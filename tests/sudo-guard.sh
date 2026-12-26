@@ -74,6 +74,11 @@ refuse 'x=$(cat <<EOF
 EOF
 ); sudo id'
 
+refuse '(( x = 1 << 2 ))
+sudo id'
+refuse 'bash -o pipefail -c "sudo id"'
+
+allow 'bash x.sh -c sudo'
 allow 'ls -la'
 allow 'command -v sudo'
 allow 'ls -l $(command -v sudo)'
