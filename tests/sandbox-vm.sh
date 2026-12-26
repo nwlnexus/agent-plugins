@@ -50,7 +50,7 @@ check "host machine-id untouched" test "$(cat /etc/machine-id)" = "$host_id"
 check "run: VM directory is gone" test -n "$id" -a ! -e "$runs/$id"
 
 # A VM with a short life whose session is gone, and one with network that belongs to this session, side by side.
-(CLAUDE_CODE_SESSION_ID=gone SANDBOX_VM_TTL=25 "$vm" start >"$tmp/short" 2>/dev/null) &
+(CLAUDE_CODE_SESSION_ID=gone SANDBOX_VM_TTL=60 "$vm" start >"$tmp/short" 2>/dev/null) &
 "$vm" start --net "test of --net" >"$tmp/net" 2>/dev/null
 wait
 short=$(cat "$tmp/short"); net=$(cat "$tmp/net")
@@ -58,14 +58,32 @@ refused "over the limit is refused" "already running" env SANDBOX_VM_MAX=1 "$vm"
 refused "short of memory is refused" "must stay free" env SANDBOX_VM_MAX=99 SANDBOX_VM_RESERVE=99999999 "$vm" start
 check "--net gives network" "$vm" exec "$net" 'timeout 10 bash -c "exec 3<>/dev/tcp/1.1.1.1/443"'
 check "--net reason is logged" grep -q "\"id\":\"$net\".*test of --net" "$log"
+python3 -m http.server 0 --bind 127.0.0.1 --directory "$tmp" >"$tmp/http" 2>&1 &
+http=$!
+sleep 1
+port=$(ss -ltnp | sed -n "s/.*127\.0\.0\.1:\([0-9]*\) .*pid=$http,.*/\1/p" | head -n 1)
+check "test server answers on the host" curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/with.txt"
+check "--net resolves names" "$vm" exec "$net" 'timeout 10 getent ahostsv4 example.com'
+for a in 10.0.2.2 10.0.2.3 127.0.0.1; do
+  if "$vm" exec "$net" "curl -fsS -m 3 http://$a:$port/with.txt" >/dev/null 2>&1; then bad "--net reaches host loopback through $a"; else ok "--net does not reach host loopback through $a"; fi
+done
+kill "$http"
+refused "another session cannot stop it" "belongs to session" env CLAUDE_CODE_SESSION_ID=other "$vm" stop "$net"
+refused "no service manager: sweep refuses" "not reachable" env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS "$vm" sweep
 mkdir -p "$runs/00000000"
 check "sweep runs" "$vm" sweep
 check "sweep removes a leftover" test ! -e "$runs/00000000"
 check "sweep keeps a running VM" test -d "$runs/$net"
 echo "{\"session_id\":\"$CLAUDE_CODE_SESSION_ID\"}" | sh "$here/../hooks/sandbox-vm-end.sh"
+CLAUDE_CODE_SESSION_ID=interrupted "$vm" start >"$tmp/int" 2>&1 &
+pid=$!
+sleep 3
+int=$(basename "$(dirname "$(grep -l '"interrupted"' "$runs"/*/meta.json | head -n 1)")")
+kill -TERM "$pid"
 # shellcheck disable=SC2329 # called through check
-gone() { i=0; while [ -e "$runs/$1" ] && [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1)); done; [ -n "$1" ] && [ ! -e "$runs/$1" ]; }
+gone() { i=0; while [ -e "$runs/$1" ] && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; [ -n "$1" ] && [ ! -e "$runs/$1" ]; }
 check "session end deletes its VM" gone "$net"
 check "another session's VM is left alone" test -n "$short" -a -d "$runs/$short"
+check "an interrupted start leaves nothing" gone "$int"
 check "time limit deletes an abandoned VM" gone "$short"
 exit $fail

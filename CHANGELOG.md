@@ -10,7 +10,7 @@
 
 - New command `sandbox-vm` and skill of the same name: throwaway Linux VMs in which an agent is root. One script
   starts, prepares, tracks and deletes them; each ends after two hours at most, three run at once at most, and the
-  network is off unless a reason is given and logged. Linux on x86_64 with KVM only.
+  network is off unless a reason is given and logged. A VM never reaches services on the host's loopback. Linux on x86_64 with KVM only.
 - New hook `sudo-guard` (PreToolUse, off by default): on a host with
   `~/.config/agent-harness/sudo-guard`, visible root commands in sessions and subagents are refused with a pointer to
   `sandbox-vm` and to the host's own route (the text of that file). It does not see root commands inside a script.

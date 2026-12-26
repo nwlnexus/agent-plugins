@@ -5,15 +5,15 @@
 #   sandbox-vm start [--net REASON]                                  start a VM and print its id
 #   sandbox-vm exec ID COMMAND...                                    run a command in it (user "agent", sudo works)
 #   sandbox-vm put ID PATH...  |  sandbox-vm get ID PATH DEST        copy into its home  |  copy out
-#   sandbox-vm stop ID | --session SESSION                           delete it
+#   sandbox-vm stop ID [--force] | --session SESSION                 delete it (--force: another session's)
 #   sandbox-vm list | sweep | prepare                                running VMs | remove leftovers | rebuild the base
 #
 # Every VM is a transient unit of the user's service manager, so systemd owns its life: it ends after SANDBOX_VM_TTL
 # seconds whatever happens to the agent, and its directory (disk, key) is removed when it ends. There is no network
-# unless --net gives a reason, which is logged. With --net the VM reaches whatever the host reaches, the local
-# network included. Limits (environment): SANDBOX_VM_MAX (3), SANDBOX_VM_TTL (7200 s), SANDBOX_VM_CPUS (2),
+# unless --net gives a reason, which is logged. With --net the VM reaches what the host reaches, the local network
+# included, but not services that listen only on the host's loopback. Limits (environment): SANDBOX_VM_MAX (3), SANDBOX_VM_TTL (7200 s), SANDBOX_VM_CPUS (2),
 # SANDBOX_VM_MEM (2048 MiB), SANDBOX_VM_RESERVE (4096 MiB that must stay free on the host).
-# Needs Linux on x86_64 with a usable /dev/kvm, a systemd user manager, qemu, jq, curl and ssh. Never needs root.
+# Needs Linux on x86_64 with a usable /dev/kvm, a systemd user manager, qemu 10.1+, passt, jq, curl and ssh. Never needs root.
 set -euo pipefail
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/agent-harness/sandbox-vm"
@@ -42,27 +42,38 @@ record() { # record <event> <id> [reason]
 need() {
   [ "$(uname -sm)" = "Linux x86_64" ] || die "only Linux on x86_64 is supported"
   local c
-  for c in qemu-system-x86_64 qemu-img ssh scp ssh-keygen jq curl flock systemd-run python3; do
+  for c in qemu-system-x86_64 qemu-img ssh scp ssh-keygen jq curl flock systemd-run python3 passt; do
     command -v "$c" >/dev/null 2>&1 || die "missing command: $c"
   done
   { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || die "/dev/kvm is not usable by this user"
+  # The path goes into a systemd unit line and qemu options, which split on spaces and commas.
+  [[ "$STATE$CACHE" =~ ^[A-Za-z0-9/._-]+$ ]] || die "unsupported characters in $STATE or $CACHE"
+  # Without the service manager nothing here can tell a running VM from a leftover.
+  systemctl --user show -p Version >/dev/null 2>&1 || die "the user service manager is not reachable (XDG_RUNTIME_DIR)"
   mkdir -p "$RUNS" "$CACHE"
   chmod 700 "$STATE" "$RUNS"
 }
 
 check_id() { [[ "${1:-}" =~ ^[a-z0-9]{8}$ ]] || die "not a VM id: ${1:-(none)}"; }
 unit() { printf 'sandbox-vm-%s.service' "$1"; }
-alive() { systemctl --user is-active --quiet "$(unit "$1")"; }
+# ended: true only when the service manager answers and says so; "cannot tell" counts as running.
+ended() {
+  local st
+  st="$(systemctl --user show -p ActiveState --value "$(unit "$1")" 2>/dev/null)" || return 1
+  [ "$st" = inactive ] || [ "$st" = failed ]
+}
 running() {
   systemctl --user list-units 'sandbox-vm-*.service' --state=active,activating,deactivating --no-legend --plain | wc -l
 }
 
-# Callers hold the lock, so a directory without a unit is always a leftover (a host crash), never a VM being made.
+# Callers hold the lock, so a directory whose unit has ended is a leftover (a host crash), never a VM being made.
+# The one exception is a base image being built: its "builder" file names the process that still needs the disk.
 sweep() {
   local d
   for d in "$RUNS"/*/; do
     [ -d "$d" ] || continue
-    if ! alive "$(basename "$d")"; then
+    if [ -f "$d/builder" ] && kill -0 "$(cat "$d/builder")" 2>/dev/null; then continue; fi
+    if ended "$(basename "$d")"; then
       rm -rf -- "$d"
       say "removed leftover $(basename "$d")"
     fi
@@ -88,8 +99,9 @@ vm_exec() { # vm_exec <id> <command...>: one argument is a shell line, several a
 
 # boot <id> <disk to build on> <net 0|1> <keep dir 0|1> <packages>: caller holds the lock
 boot() {
-  local id="$1" from="$2" net="$3" keep="$4" pkgs="$5" d="$RUNS/$1" port netdev
+  local id="$1" from="$2" net="$3" keep="$4" pkgs="$5" d="$RUNS/$1" port netdev dns
   mkdir -m 700 "$d" "$d/seed"
+  [ "$keep" = 0 ] || printf '%s\n' "$$" >"$d/builder"
   ssh-keygen -q -t ed25519 -N '' -C sandbox-vm -f "$d/key"
   qemu-img create -q -f qcow2 -b "$from" -F qcow2 "$d/disk.qcow2" 20G
   {
@@ -102,10 +114,19 @@ boot() {
   port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
   printf '%s\n' "$port" >"$d/port"
   jq -nc --arg s "$SESSION" --argjson n "$net" '{session: $s, net: ($n == 1), started: (now | todate)}' >"$d/meta.json"
-  netdev="user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22"
-  # restrict=on: no way out and no access to the host. No IPv6, so there is no second path to think about.
-  [ "$net" = 1 ] || netdev="$netdev,restrict=on,ipv6=off"
+  if [ "$net" = 1 ]; then
+    # passt instead of qemu's "user" network, because it can keep the guest off the host's loopback services.
+    netdev="passt,id=n0,ipv6=off,address=10.0.2.15,netmask=255.255.255.0,gateway=10.0.2.2,map-host-loopback=none"
+    dns="$(awk '$1 == "nameserver" && $2 ~ /^[0-9.]+$/ {print $2; exit}' /etc/resolv.conf)"
+    [ -z "$dns" ] || netdev="$netdev,dns=10.0.2.3,dns-forward=10.0.2.3,dns-host=$dns"
+    netdev="$netdev,udp-ports=none,tcp-ports=127.0.0.1/$port:22"
+  else
+    # restrict=on: no way out and no access to the host. No IPv6, so there is no second path to think about.
+    netdev="user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22,restrict=on,ipv6=off"
+  fi
   local props=(-p "RuntimeMaxSec=$TTL" -p "MemoryMax=$((MEM + 1024))M" -p CPUWeight=50 -p Nice=5 -p TimeoutStopSec=10)
+  # No file over 22 GiB: the guest can grow its disk and, through the serial port, the console log.
+  props+=(-p LimitFSIZE=22G)
   [ "$keep" = 1 ] || props+=(-p "ExecStopPost=/bin/rm -rf -- $d")
   systemd-run --user --quiet --collect --unit="$(unit "$id")" --slice=sandboxvm.slice "${props[@]}" \
     "$(command -v qemu-system-x86_64)" -machine q35 -accel kvm -cpu host -smp "$CPUS" -m "$MEM" \
@@ -117,8 +138,8 @@ boot() {
 
 wait_ready() { # wait_ready <id> <seconds>
   local deadline=$(($(date +%s) + $2)) rc=0
-  until vm_exec "$1" true 2>/dev/null; do
-    alive "$1" || die "VM $1 stopped while booting"
+  until vm_exec "$1" true </dev/null 2>/dev/null; do
+    ! ended "$1" || die "VM $1 stopped while booting"
     if [ "$(date +%s)" -ge "$deadline" ]; then
       tail -n 20 "$RUNS/$1/console.log" >&2 || true
       die "VM $1 did not answer after $2 s"
@@ -126,16 +147,20 @@ wait_ready() { # wait_ready <id> <seconds>
     sleep 1
   done
   # 2 means finished with recoverable warnings.
-  timeout "$2" "$0" exec "$1" 'cloud-init status --wait >/dev/null' || rc=$?
+  timeout "$2" "$0" exec "$1" 'cloud-init status --wait >/dev/null' </dev/null || rc=$?
   { [ "$rc" = 0 ] || [ "$rc" = 2 ]; } || die "cloud-init failed in VM $1 ($rc)"
 }
 
 room() {
-  local n free
+  local n free disk
   n="$(running)"
   [ "$n" -lt "$MAX" ] || die "$n VMs are already running (limit $MAX). See: sandbox-vm list"
   free=$(($(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024))
-  [ "$free" -ge $((MEM + RESERVE)) ] || die "only $free MiB free; a VM needs $MEM and $RESERVE must stay free"
+  # Every running VM counts in full: one that just booted has not taken its memory yet.
+  [ "$free" -ge $(((n + 1) * MEM + RESERVE)) ] ||
+    die "only $free MiB free; $((n + 1)) VMs need $(((n + 1) * MEM)) and $RESERVE must stay free"
+  disk="$(df -Pm "$RUNS" | awk 'NR == 2 {print $4}')"
+  [ "$disk" -ge 61440 ] || die "only $disk MiB of disk free; 61440 are needed"
 }
 
 new_id() { od -An -N4 -tx1 /dev/urandom | tr -d ' \n'; }
@@ -169,7 +194,7 @@ cmd_prepare() {
   vm_exec "$PREP" 'for p in '"$PACKAGES"'; do dpkg -s "$p" >/dev/null || exit 1; done' || die "a base package is missing"
   vm_exec "$PREP" 'sudo sh -c "systemctl mask systemd-networkd-wait-online.service; cloud-init clean --logs --machine-id --seed; rm -f /etc/ssh/ssh_host_*; userdel -rf agent; sync; poweroff"' >/dev/null 2>&1 || true
   local i
-  for i in $(seq 60); do alive "$PREP" || break; sleep 1; [ "$i" -lt 60 ] || die "the base VM did not power off"; done
+  for i in $(seq 60); do ! ended "$PREP" || break; sleep 1; [ "$i" -lt 60 ] || die "the base VM did not power off"; done
   qemu-img convert -O qcow2 "$RUNS/$PREP/disk.qcow2" "$BASE.part"
   mv "$BASE.part" "$BASE" # running VMs keep the old file open
   rm -rf -- "${RUNS:?}/$PREP"
@@ -185,16 +210,22 @@ cmd_start() { # sets ID
   need
   [ -f "$BASE" ] || "$0" prepare --if-missing
   ID="$(new_id)"
+  # Until the VM is handed over, any way out of here deletes it.
+  trap 'drop "$ID"' EXIT
+  trap 'exit 130' INT TERM HUP
   lock
   sweep
   room
-  if ! boot "$ID" "$BASE" "$([ -n "$reason" ] && echo 1 || echo 0)" 0 "" 9>&-; then
-    rm -rf -- "${RUNS:?}/$ID"
-    die "could not start a VM"
-  fi
+  boot "$ID" "$BASE" "$([ -n "$reason" ] && echo 1 || echo 0)" 0 "" 9>&- || die "could not start a VM"
   unlock
   record start "$ID" "$reason"
-  if ! (wait_ready "$ID" 180); then cmd_stop "$ID"; die "the VM did not become ready"; fi
+  wait_ready "$ID" 180
+}
+
+# drop <id>: delete a VM of our own, running or half made.
+drop() {
+  systemctl --user stop "$(unit "$1")" 2>/dev/null || true
+  if ended "$1"; then rm -rf -- "${RUNS:?}/$1"; fi
 }
 
 cmd_put() {
@@ -217,7 +248,14 @@ cmd_stop() {
     return 0
   fi
   check_id "${1:-}"
-  systemctl --user stop "$(unit "$1")" 2>/dev/null || true
+  need
+  m="$RUNS/$1/meta.json"
+  [ -f "$m" ] || die "no such VM: $1 (it may have ended)"
+  id="$(jq -r .session "$m")"
+  if [ "$id" != "$SESSION" ] && [ "${2:-}" != --force ]; then
+    die "VM $1 belongs to session $id; only its session stops it, or a person with: sandbox-vm stop $1 --force"
+  fi
+  drop "$1"
   record stop "$1"
 }
 
@@ -233,9 +271,6 @@ cmd_run() {
   script="${1:-}"
   [ -f "$script" ] || die "no such script: ${script:-(none)}"
   shift
-  ID=""
-  trap '[ -z "$ID" ] || cmd_stop "$ID"' EXIT
-  trap 'exit 130' INT TERM HUP
   cmd_start "${net[@]}"
   [ ${#with[@]} -eq 0 ] || cmd_put "$ID" "${with[@]}"
   ssh_opts "$ID"
@@ -257,7 +292,7 @@ cmd_list() {
   for m in "$RUNS"/*/meta.json; do
     [ -f "$m" ] || continue
     id="$(basename "$(dirname "$m")")"
-    alive "$id" || continue
+    ! ended "$id" || continue
     n=$((n + 1))
     jq -r --arg id "$id" '"\($id)  started \(.started)  network \(if .net then "on" else "off" end)  session \(.session)"' "$m"
   done
@@ -268,7 +303,7 @@ cmd="${1:-}"
 [ $# -eq 0 ] || shift
 case "$cmd" in
   run) cmd_run "$@" ;;
-  start) cmd_start "$@"; printf '%s\n' "$ID" ;;
+  start) cmd_start "$@"; trap - EXIT; printf '%s\n' "$ID" ;;
   exec) [ $# -ge 2 ] || usage; vm_exec "$@" ;;
   put) [ $# -ge 2 ] || usage; cmd_put "$@" ;;
   get) [ $# -eq 3 ] || usage; ssh_opts "$1"; scp -q -r "${SSH_OPTS[@]}" -P "$PORT" -- "agent@127.0.0.1:$2" "$3" ;;

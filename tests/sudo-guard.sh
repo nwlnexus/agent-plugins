@@ -54,7 +54,43 @@ sudo rm x'
 refuse 'echo hi
 sudo rm x'
 
+refuse 'env -u FOO sudo id'
+refuse 'timeout -s KILL 5 sudo id'
+refuse 'timeout --signal KILL "$T" sudo id'
+refuse 'xargs -I {} sudo ls {}'
+refuse 'nice -n 10 sudo id'
+refuse 'watch sudo id'
+refuse 'watch -n 5 "sudo id"'
+refuse 'flock /tmp/l sudo id'
+refuse 'flock /tmp/l -c "sudo id"'
+refuse 'script -qc "sudo id" /dev/null'
+refuse 'case $x in a) sudo id ;; esac'
+refuse 'case $x in a) ls ;; b|c) echo; sudo id ;; esac'
+refuse 'case $x in a) ls ;; esac; sudo id'
+refuse '[[ -f x ]] && sudo id'
+refuse 'a=(x y); sudo id'
+refuse 'x=$(cat <<EOF
+1) text
+EOF
+); sudo id'
+
 allow 'ls -la'
+allow 'command -v sudo'
+allow 'ls -l $(command -v sudo)'
+allow 'tools=(sudo jq)'
+allow 'case $x in sudo) echo a ;; su|doas) echo b ;; esac'
+allow 'case $x in
+  (sudo) echo a ;;
+  su) echo b ;;
+esac'
+allow '[[ $a =~ ^(sudo|su)$ ]]'
+allow 'timeout 5 grep sudo file'
+allow 'xargs -I {} grep sudo {}'
+allow 'git commit -m "$(cat <<'"'EOF'"'
+1) refuse `sudo id` (and su)
+sudo is refused
+EOF
+)"'
 allow 'grep -rn sudo docs'
 allow 'git commit -m "docs: explain sudo; sudo rm is refused"'
 allow 'echo sudo'
@@ -69,6 +105,19 @@ EOF'
 allow 'gh issue comment 1 --body "run: sudo id"'
 allow 'cat sudo.txt > sudo'
 allow 'npm run submit && echo result'
+
+# Speed: this runs before every Bash call. 100 KB of non-ASCII text must stay far below the 5 s timeout.
+big=$(awk 'BEGIN { for (i = 0; i < 4000; i++) print "zeile \303\251\303\251 \047x\047 mit sudo text" }')
+t0=$(date +%s)
+allow_quiet=$(run "cat >f <<EOF
+$big
+EOF")
+refuse_quiet=$(run "cat >f <<EOF
+$big
+EOF
+sudo id")
+t=$(($(date +%s) - t0))
+if [ -z "$allow_quiet" ] && denied "$refuse_quiet" && [ $t -le 3 ]; then echo "ok   100 KB commands in $t s"; else fail=1; echo "FAIL 100 KB commands: $t s"; fi
 
 case $(run 'sudo id') in *'Use the fleet tool here.'*) echo "ok   host note is in the refusal" ;; *) fail=1; echo "FAIL host note missing" ;; esac
 if [ -z "$(echo 'not json' | sh "$hook")" ]; then echo "ok   silent on bad input"; else fail=1; echo "FAIL bad input"; fi

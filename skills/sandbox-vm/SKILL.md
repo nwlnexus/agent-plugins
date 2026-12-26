@@ -33,10 +33,12 @@ Stop it as soon as you are done. Leftovers end with the session, or after two ho
 ## Rules
 
 - **Network is off.** If the work truly needs it, add `--net "<reason>"`; the reason is logged. With `--net` the VM
-  reaches the local network too, so never combine it with untrusted code unless the owner agreed.
+  reaches the local network too, so never combine it with untrusted code unless the owner agreed. It cannot reach services on this machine's
+  `127.0.0.1`.
 - **Never copy in secrets**: keys, tokens, `.env` files, browser or cloud profiles. Check a directory before `--with`.
 - **At most three VMs** run on the host, for all sessions together. When it says the limit is reached or memory is
-  short, wait; do not stop a VM of another session (`sandbox-vm list` shows whose it is).
+  short, wait; never use `--force` on a VM of another session (`sandbox-vm list` shows whose it is).
+- `sandbox-vm exec` reads standard input: inside a `while read` loop, add `</dev/null`.
 - Installed already: git, jq, curl, build-essential, python3 with venv and pip, zsh, shellcheck. Anything else needs
   `--net`, or copy it in.
 - The first use on a host builds the base image, which downloads about 800 MB.
