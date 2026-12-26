@@ -76,6 +76,11 @@ EOF
 
 refuse '(( x = 1 << 2 ))
 sudo id'
+refuse '((x=1<<2)); sudo id'
+refuse '((sudo id) || true)'
+refuse '((cd /tmp; sudo id); ls)'
+refuse 'script -q /dev/null -c "sudo id"'
+refuse 'bash --rcfile f -c "sudo id"'
 refuse 'bash -o pipefail -c "sudo id"'
 
 allow 'bash x.sh -c sudo'

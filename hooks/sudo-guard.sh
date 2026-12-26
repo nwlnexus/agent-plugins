@@ -63,10 +63,10 @@ found=$(printf '%s\n' "$cmd" | LC_ALL=C awk '
     if (Cd[l] && Cs[l, Cd[l]] == 2) { if (w == "esac") Cd[l]--; return }
     if (St[l, "dashc"]) { St[l, "dashc"] = 0; scan(w, l + 1); return }
     if (!St[l, "pos"]) {
-      if (St[l, "cur"] == "shell" && !St[l, "noc"]) { # -c counts only among the options of the shell itself
+      if (St[l, "cur"] != "" && !St[l, "noc"]) { # -c counts only among the options of the shell itself
         if (w ~ /^(-[a-zA-Z]*c|--command)$/) St[l, "dashc"] = 1
-        else if (w ~ /^[-+][oO]$/) St[l, "skip"] = 1
-        else if (w !~ /^[-+]/) St[l, "noc"] = 1
+        else if (w ~ /^([-+][oO]|--rcfile|--init-file)$/) St[l, "skip"] = 1
+        else if (w !~ /^[-+]/ && St[l, "cur"] == "shell") St[l, "noc"] = 1
       }
       if (w ~ /^-(exec|execdir|ok|okdir)$/) St[l, "pos"] = 1
       return
@@ -91,7 +91,7 @@ found=$(printf '%s\n' "$cmd" | LC_ALL=C awk '
       St[l, "pre"] = b; St[l, "ops"] = (b == "timeout" || b == "flock"); return
     }
     St[l, "pos"] = 0; St[l, "pre"] = ""
-    St[l, "cur"] = (b ~ /^(sh|bash|zsh|dash|ksh|script)$/) ? "shell" : ""
+    St[l, "cur"] = (b ~ /^(sh|bash|zsh|dash|ksh)$/) ? "shell" : (b == "script" ? "script" : "")
   }
   BEGIN {
     Val["env"] = " -u --unset -C --chdir "; Val["exec"] = " -a "; Val["nice"] = " -n --adjustment "
@@ -143,9 +143,8 @@ found=$(printf '%s\n' "$cmd" | LC_ALL=C awk '
         while (substr(s, i + 1, 1) ~ /[<>&|]/) i++
         St[l, "skip"] = 1; continue
       }
-      if (c == "(" && d == "(" && !has) { # arithmetic: "<<" in it is a shift, not a heredoc
-        for (k = 0; i <= n; i++) { c = substr(s, i, 1); if (c == "(") k++; else if (c == ")" && --k == 0) break }
-        continue
+      if (c == "(" && d == "(" && !has && (j = closing(s, i)) <= n && closing(s, i + 1) == j - 1) {
+        i = j; continue # arithmetic, "((...))": "<<" in it is a shift. "((a) || b)" is a subshell and is scanned.
       }
       if (c == "(" && has && w ~ /^[A-Za-z_][A-Za-z0-9_]*\+?=$/) { # an array: its words are data
         i = closing(s, i); w = w "_"; continue
