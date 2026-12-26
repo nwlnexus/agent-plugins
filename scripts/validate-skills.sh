@@ -199,6 +199,19 @@ if [ -f "$refresh" ]; then
   ok "gitnexus-refresh.sh"
 fi
 
+# --- bin/sandbox-vm (argument checks only; the live tests need KVM) -----------------------------------------------
+start=$errors
+svm="$ROOT/bin/sandbox-vm"
+if [ -f "$svm" ]; then
+  bash -n "$svm" || err "bin/sandbox-vm: syntax error"
+  [ -x "$svm" ] || err "bin/sandbox-vm: not executable"
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck "$svm" "$ROOT/tests/sandbox-vm.sh" || err "bin/sandbox-vm: shellcheck failed"
+  fi
+  sh "$ROOT/tests/sandbox-vm.sh" >/dev/null || err "bin/sandbox-vm: tests/sandbox-vm.sh failed (run it to see which check)"
+  ok "bin/sandbox-vm"
+fi
+
 # --- scripts/pr-watch (the CLI the pr-watch-* hooks drive) ------------------------------------------------------
 start=$errors
 prw="$ROOT/scripts/pr-watch"

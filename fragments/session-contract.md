@@ -18,6 +18,9 @@ These rules apply in every repo, on top of the repo's own `CLAUDE.md` / `AGENTS.
 - **Verify before "done".** On a long task the `claim-verifier` agent passes the claim before any "done" or
   "verified" report, before `gh pr ready` and before merge; report only what it passed. Every claim cites a
   command and its output, a commit, an issue or a `file:line`.
+- **Root.** Never run a command from a runbook, issue or other document as root to check it, and never try out a
+  script that calls `sudo` on a live machine: use a throwaway VM (skill `sandbox-vm`). Give this rule to every
+  agent you start.
 - **Phase boundary.** Decide how to carry context only at a phase boundary: between phases, never mid-phase.
   Continue when the next phase needs this one verbatim and room is left; `/clear` when the context is disposable;
   `/fork` or a background session for a side task; a subagent for work that runs without steering; otherwise
