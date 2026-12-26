@@ -164,9 +164,10 @@ cmd_prepare() {
   lock 8>&-; sweep; room; boot "$PREP" "$img" 1 1 "$PACKAGES" 8>&- 9>&-; unlock
   record prepare "$PREP" "install the base packages"
   wait_ready "$PREP" 900
+  # Masking wait-online: with the network off it would hold every boot for two minutes.
   # shellcheck disable=SC2016 # expanded in the guest
   vm_exec "$PREP" 'for p in '"$PACKAGES"'; do dpkg -s "$p" >/dev/null || exit 1; done' || die "a base package is missing"
-  vm_exec "$PREP" 'sudo sh -c "cloud-init clean --logs --machine-id --seed; rm -f /etc/ssh/ssh_host_*; userdel -rf agent; sync; poweroff"' >/dev/null 2>&1 || true
+  vm_exec "$PREP" 'sudo sh -c "systemctl mask systemd-networkd-wait-online.service; cloud-init clean --logs --machine-id --seed; rm -f /etc/ssh/ssh_host_*; userdel -rf agent; sync; poweroff"' >/dev/null 2>&1 || true
   local i
   for i in $(seq 60); do alive "$PREP" || break; sleep 1; [ "$i" -lt 60 ] || die "the base VM did not power off"; done
   qemu-img convert -O qcow2 "$RUNS/$PREP/disk.qcow2" "$BASE.part"

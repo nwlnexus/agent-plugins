@@ -49,8 +49,8 @@ check "host file untouched" test "$(cat "$tmp/victim")" = keep
 check "host machine-id untouched" test "$(cat /etc/machine-id)" = "$host_id"
 check "run: VM directory is gone" test -n "$id" -a ! -e "$runs/$id"
 
-# A VM with a short life, and one with network that belongs to this session, side by side.
-(SANDBOX_VM_TTL=30 "$vm" start >"$tmp/short" 2>/dev/null) &
+# A VM with a short life whose session is gone, and one with network that belongs to this session, side by side.
+(CLAUDE_CODE_SESSION_ID=gone SANDBOX_VM_TTL=25 "$vm" start >"$tmp/short" 2>/dev/null) &
 "$vm" start --net "test of --net" >"$tmp/net" 2>/dev/null
 wait
 short=$(cat "$tmp/short"); net=$(cat "$tmp/net")
@@ -63,7 +63,9 @@ check "sweep runs" "$vm" sweep
 check "sweep removes a leftover" test ! -e "$runs/00000000"
 check "sweep keeps a running VM" test -d "$runs/$net"
 echo "{\"session_id\":\"$CLAUDE_CODE_SESSION_ID\"}" | sh "$here/../hooks/sandbox-vm-end.sh"
-i=0
-while { [ -e "$runs/$net" ] || [ -e "$runs/$short" ]; } && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
-check "session end deletes its VMs" test -n "$net" -a -n "$short" -a ! -e "$runs/$net" -a ! -e "$runs/$short"
+# shellcheck disable=SC2329 # called through check
+gone() { i=0; while [ -e "$runs/$1" ] && [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1)); done; [ -n "$1" ] && [ ! -e "$runs/$1" ]; }
+check "session end deletes its VM" gone "$net"
+check "another session's VM is left alone" test -n "$short" -a -d "$runs/$short"
+check "time limit deletes an abandoned VM" gone "$short"
 exit $fail
