@@ -6,6 +6,11 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.8.1
+
+- `pr-watch` works with a fine-grained GitHub token, which may not read check runs: it uses the overall state of the
+  head commit and the Actions API instead. The claim-verifier names the same sources for its CI check.
+
 ## 0.8.0
 
 - New command `sandbox-vm` and skill of the same name: throwaway Linux VMs in which an agent is root. One script
