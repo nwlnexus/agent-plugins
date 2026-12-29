@@ -9,6 +9,10 @@ mkpr() {
       mergeCommit: (if $m == "" then null else {oid: $m} end),
       commits: {nodes: [{commit: {statusCheckRollup: {contexts: {nodes: $checks}}}}]}}}}}' >"$1"
 }
+# rollup <file> <STATE>: set the overall state, which a token without access to check runs still gets.
+rollup() {
+  jq --arg s "$2" '.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.state = $s' "$1" >"$1.t" && mv "$1.t" "$1"
+}
 GREEN='[{"__typename":"CheckRun","name":"validate","status":"COMPLETED","conclusion":"SUCCESS"}]'
 RED='[{"__typename":"CheckRun","name":"validate","status":"COMPLETED","conclusion":"FAILURE"}]'
 RUNNING='[{"__typename":"CheckRun","name":"validate","status":"IN_PROGRESS","conclusion":null}]'

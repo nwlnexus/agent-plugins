@@ -181,7 +181,35 @@ rm -f "$FAKE_GH/view.json"
 out=$(bash "$prw" start --session s4 --current)
 check "start --current: no PR is quiet" has "$out" 'no pull request for the current branch'
 
-# 12. auth: the session's gh only, no env-file sourcing
+# 12. a token that may not read check runs: the overall state decides, the Actions API names the failed jobs
+export FAKE_GH_NO_CHECKS=1
+reset
+mkpr "$FAKE_GH/pr-21.json" 21 OPEN abcdef1234567890 false false "$RED"
+rollup "$FAKE_GH/pr-21.json" FAILURE
+echo '{"workflow_runs":[{"id":1,"conclusion":"success"},{"id":2,"conclusion":"failure"}]}' >"$FAKE_GH/runs.json"
+echo '{"jobs":[{"name":"build","conclusion":"success"},{"name":"unit tests","conclusion":"failure"},{"name":"lint","conclusion":"cancelled"}]}' >"$FAKE_GH/jobs.json"
+out=$(bash "$prw" -R acme/widgets --exit-on-action 21 2>&1)
+check "no check runs: CI-FAIL names the failed jobs only" has "$out" 'CI-FAIL acme/widgets#21 at abcdef12: unit tests,lint$'
+check "no check runs: only the failed run is asked for its jobs" [ "$(grep -c '/jobs?' "$FAKE_GH/calls")" = 1 ]
+rm "$FAKE_GH/runs.json"
+out=$(bash "$prw" -R acme/widgets --exit-on-action 21 2>&1)
+check "no check runs: a failure without a job is still reported" has "$out" 'CI-FAIL acme/widgets#21 at abcdef12: CI$'
+reset
+echo '[{"type":"merge_queue"}]' >"$FAKE_GH/rules.json"
+mkpr "$FAKE_GH/pr-22.json" 22 OPEN abcdef1234567890 false false "$RUNNING"
+rollup "$FAKE_GH/pr-22.json" PENDING
+(sleep 1 && mkpr "$FAKE_GH/pr-22.json" 22 CLOSED abcdef1234567890 false false "$RUNNING") &
+bash "$prw" -R acme/widgets 22 >/dev/null 2>&1
+check "no check runs: pending is not enqueued" sh -c "! grep -q '^pr merge' '$FAKE_GH/calls'"
+reset
+echo '[{"type":"merge_queue"}]' >"$FAKE_GH/rules.json"
+mkpr "$FAKE_GH/pr-23.json" 23 OPEN abcdef1234567890 false false "$GREEN"
+rollup "$FAKE_GH/pr-23.json" SUCCESS
+out=$(FAKE_GH_MERGE_MERGES=1 bash "$prw" -R acme/widgets 23 2>&1)
+check "no check runs: green is enqueued and merged" has "$out" 'MERGED acme/widgets#23'
+unset FAKE_GH_NO_CHECKS
+
+# 13. auth: the session's gh only, no env-file sourcing
 check "auth: no .envrc or GITHUB_PAT" sh -c "! grep -q 'envrc\|GITHUB_PAT' '$prw'"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
