@@ -191,6 +191,10 @@ echo '{"jobs":[{"name":"build","conclusion":"success"},{"name":"unit tests","con
 out=$(bash "$prw" -R acme/widgets --exit-on-action 21 2>&1)
 check "no check runs: CI-FAIL names the failed jobs only" has "$out" 'CI-FAIL acme/widgets#21 at abcdef12: unit tests,lint$'
 check "no check runs: only the failed run is asked for its jobs" [ "$(grep -c '/jobs?' "$FAKE_GH/calls")" = 1 ]
+echo '{"workflow_runs":[{"id":1,"status":"completed","conclusion":"success"},{"id":3,"status":"in_progress","conclusion":null}]}' >"$FAKE_GH/runs.json"
+echo '{"jobs":[{"name":"build","status":"in_progress","conclusion":null},{"name":"unit tests","status":"completed","conclusion":"failure"}]}' >"$FAKE_GH/jobs.json"
+out=$(bash "$prw" -R acme/widgets --exit-on-action 21 2>&1)
+check "no check runs: a job that failed in a run that is still going is named" has "$out" 'CI-FAIL acme/widgets#21 at abcdef12: unit tests$'
 rm "$FAKE_GH/runs.json"
 out=$(bash "$prw" -R acme/widgets --exit-on-action 21 2>&1)
 check "no check runs: a failure without a job is still reported" has "$out" 'CI-FAIL acme/widgets#21 at abcdef12: CI$'
