@@ -32,6 +32,7 @@
 # finished, and `--auto` enqueues at once in a repo with a queue rather than staying armed.
 #
 # Auth: whatever `gh` uses in the calling environment (GH_TOKEN, GITHUB_TOKEN or gh's own login). Nothing else.
+# A fine-grained token cannot read check runs; the watcher then uses the overall state and the Actions API.
 # State: ${PR_WATCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pr-watch}.
 # Environment: PR_WATCH_INTERVAL (seconds between polls, default 60), PR_WATCH_MAX_HOURS (detached watcher
 # lifetime, default 24), PR_WATCH_DEPLOY=1 (detached watchers also report the deploy runs).
@@ -85,6 +86,32 @@ pr_state() { # prints, 0x1f-separated: state headOid isDraft inQueue pending fai
           ($p.baseRefName // "") ] | map(tostring) | join("\u001f")'
 }
 
+# pr_state_overall <n>: the same fields for a token that may not read check runs (a fine-grained personal access token
+# cannot: GitHub answers the list of checks with an error). The overall state counts as one check; the names of failed
+# jobs come from the Actions API, and "CI" stands for a failure that is not an Actions job.
+pr_state_overall() {
+  local out failing="" sha run
+  # shellcheck disable=SC2016 # the jq program is single-quoted on purpose
+  out=$(gh api graphql -f query="query{repository(owner:\"$owner\",name:\"$name\"){pullRequest(number:$1){state isDraft isInMergeQueue headRefOid baseRefName mergeCommit{oid} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}" \
+    --jq '.data.repository.pullRequest as $p
+      | ($p.commits.nodes[0].commit.statusCheckRollup.state // "") as $s
+      | [ $p.state, $p.headRefOid, $p.isDraft, $p.isInMergeQueue,
+          (if $s == "PENDING" or $s == "EXPECTED" then 1 else 0 end),
+          (if $s == "FAILURE" or $s == "ERROR" then "CI" else "" end),
+          (if $s == "" then 0 else 1 end),
+          ($p.mergeCommit.oid // ""),
+          ($p.baseRefName // "") ] | map(tostring) | join("\u001f")') || return 1
+  [ -n "$out" ] || return 1
+  if [ "$(printf '%s' "$out" | cut -d "$(printf '\037')" -f6)" = CI ]; then
+    sha=$(printf '%s' "$out" | cut -d "$(printf '\037')" -f2)
+    for run in $(gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | select((.conclusion // "") | test("failure|cancelled|timed_out|action_required|startup_failure")) | .id' 2>/dev/null); do
+      failing="$failing$(gh api "repos/$repo/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select((.conclusion // "") | test("failure|cancelled|timed_out|action_required")) | .name + ","' 2>/dev/null | tr -d '\n')"
+    done
+    [ -n "$failing" ] && out=$(printf '%s' "$out" | NAMES=${failing%,} awk 'BEGIN { FS = OFS = "\037" } { $6 = ENVIRON["NAMES"]; print }')
+  fi
+  printf '%s\n' "$out"
+}
+
 # merge_style <base>: "queue" when the base branch has a merge_queue rule, else "watch".
 merge_style() {
   local n
@@ -110,7 +137,7 @@ watch_loop() { # uses: repo owner name prs enqueue_opt deploy exit_on_action int
     for n in $prs; do
       [ "$(get fin "$n")" = 1 ] && continue
       all_done=0
-      if ! out=$(pr_state "$n" 2>/dev/null) || [ -z "$out" ]; then
+      if { ! out=$(pr_state "$n" 2>/dev/null) || [ -z "$out" ]; } && { ! out=$(pr_state_overall "$n" 2>/dev/null) || [ -z "$out" ]; }; then
         put errs "$n" $(($(get errs "$n") + 1))
         [ "$(get errs "$n")" -ge 10 ] && { put errs "$n" 0; action "$repo#$n GitHub API failed 10 times in a row"; }
         continue

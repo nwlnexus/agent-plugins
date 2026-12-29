@@ -1,6 +1,7 @@
 #!/bin/sh
 # Fake `gh` for the pr-watch tests. State lives in $FAKE_GH (a directory):
 #   pr-<n>.json   the GraphQL response for PR <n> (`gh api graphql ... pullRequest(number:<n>)`)
+#   runs.json     the workflow runs of a commit, jobs.json the jobs of a run (Actions API); exit 1 when absent
 #   rules.json    the base branch rules (`gh api repos/<repo>/rules/branches/<base>`); `[]` when absent
 #   view.json     the `gh pr view` answer (view-<branch>.json for `gh pr view <branch>`); exit 1 when absent
 #   calls         every invocation is appended here, one line each
@@ -19,7 +20,17 @@ case "$1 ${2:-}" in
   "api graphql")
     n=$(printf '%s' "$*" | sed -n 's/.*pullRequest(number:\([0-9]*\)).*/\1/p')
     [ -f "$d/pr-$n.json" ] || exit 1
+    # FAKE_GH_NO_CHECKS=1: a token that may not read check runs, as GitHub answers it (data and errors, exit 1).
+    if [ "${FAKE_GH_NO_CHECKS:-0}" = 1 ]; then
+      case "$*" in *contexts*) echo 'GraphQL: Resource not accessible by personal access token' >&2; exit 1 ;; esac
+    fi
     out <"$d/pr-$n.json"
+    ;;
+  "api repos/"*/actions/runs\?*)
+    if [ -f "$d/runs.json" ]; then out <"$d/runs.json"; else exit 1; fi
+    ;;
+  "api repos/"*/jobs\?*)
+    if [ -f "$d/jobs.json" ]; then out <"$d/jobs.json"; else exit 1; fi
     ;;
   "api repos/"*)
     if [ -f "$d/rules.json" ]; then out <"$d/rules.json"; else echo '[]' | out; fi

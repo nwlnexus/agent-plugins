@@ -40,6 +40,8 @@ If any of the three is missing or the progress file cannot be read, return `FAIL
    - `path:line`: the file exists at that path and the line holds the cited content (`sed -n '<line>p' <path>`).
    - issue or PR: `gh issue view <n> --repo <owner/repo> --json state,title` / `gh pr view <n> --json
      state,mergedAt,statusCheckRollup,url`; the state matches the claim (open, merged, checks green).
+     When the token may not read check runs ("Resource not accessible by personal access token"), take the overall state
+     (`gh api graphql`, `statusCheckRollup{state}` of the head commit) and `gh run list --commit <sha>`.
    - URL: `gh` for GitHub URLs; WebFetch for others. A 404, an auth wall or content that does not say what
      is claimed is a failed citation.
 4. **Check the claim against the Goal.** Every clause of the Goal is covered by a passing check or a confirmed
