@@ -6,6 +6,11 @@
 2. Merge the PR, then on updated `main`: `claude plugin tag --push`
    (creates and pushes `agent-harness--v<version>`; use `--dry-run` first).
 
+## 0.8.2
+
+- `pr-watch` with a fine-grained GitHub token names a job that fails while its run is still going. Before, the
+  `CI-FAIL` event said only `CI`.
+
 ## 0.8.1
 
 - `pr-watch` works with a fine-grained GitHub token, which may not read check runs: it uses the overall state of the

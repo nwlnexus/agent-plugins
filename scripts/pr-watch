@@ -88,7 +88,8 @@ pr_state() { # prints, 0x1f-separated: state headOid isDraft inQueue pending fai
 
 # pr_state_overall <n>: the same fields for a token that may not read check runs (a fine-grained personal access token
 # cannot: GitHub answers the list of checks with an error). The overall state counts as one check; the names of failed
-# jobs come from the Actions API, and "CI" stands for a failure that is not an Actions job.
+# jobs come from the Actions API, also those of a run that is still going (no conclusion yet), and "CI" stands for a
+# failure that is not an Actions job.
 pr_state_overall() {
   local out failing="" sha run
   # shellcheck disable=SC2016 # the jq program is single-quoted on purpose
@@ -104,7 +105,7 @@ pr_state_overall() {
   [ -n "$out" ] || return 1
   if [ "$(printf '%s' "$out" | cut -d "$(printf '\037')" -f6)" = CI ]; then
     sha=$(printf '%s' "$out" | cut -d "$(printf '\037')" -f2)
-    for run in $(gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | select((.conclusion // "") | test("failure|cancelled|timed_out|action_required|startup_failure")) | .id' 2>/dev/null); do
+    for run in $(gh api "repos/$repo/actions/runs?head_sha=$sha&per_page=100" --jq '.workflow_runs[] | select(.conclusion == null or (.conclusion | test("failure|cancelled|timed_out|action_required|startup_failure"))) | .id' 2>/dev/null); do
       failing="$failing$(gh api "repos/$repo/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select((.conclusion // "") | test("failure|cancelled|timed_out|action_required")) | .name + ","' 2>/dev/null | tr -d '\n')"
     done
     [ -n "$failing" ] && out=$(printf '%s' "$out" | NAMES=${failing%,} awk 'BEGIN { FS = OFS = "\037" } { $6 = ENVIRON["NAMES"]; print }')
